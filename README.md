@@ -1,6 +1,8 @@
-# Glassine
+# Glassware
 
-Glassine is a tool for understanding software projects by linking prose documents describing the requirements and specifications of the software, with the actual code which implementse and tests those requirements.
+> Software you can see through
+
+Glassware is a tool for understanding software projects by linking prose documents describing the requirements and specifications of the software, with the actual code which implementse and tests those requirements.
 
 ## An example
 
@@ -15,16 +17,16 @@ Taskalot is a task tracking tool which:
 * Presents a simple command line interface for managing items
 ```
 
-Now, we want to use Glassine to help us drive development of this tool, we start by initializing `glassine` 
+Now, we want to use Glassware to help us drive development of this tool, we start by initializing `glassware` 
 
 ```bash
-$ glassine init README.md
-> glassine initialized using README.md as requirements
+$ glassware init README.md
+> glassware initialized using README.md as requirements
 > 
 > No requirements found
 ```
 
-This has initialized Glassine in the current directory, using README.md as the requirements doc, and then noted that it could not find any requirements.
+This has initialized Glassware in the current directory, using README.md as the requirements doc, and then noted that it could not find any requirements.
 
 The first thing we need to do is annotate the document with requirements:
 
@@ -38,10 +40,10 @@ Taskalot is a task tracking tool which:
 * Presents a simple command line interface for managing items <requirement id =2 />
 ```
 
-Now if we run Glassine;
+Now if we run Glassware;
 
 ```bash
-$ glassine
+$ glassware
 > Unimplemented Requirements:
 > > 1: Manages a JSON file containing todo list items (README.md line 5)
 > > 2: Presents a simple command line interface for managing items (README.md line 6) 
@@ -58,7 +60,7 @@ const taskfile: {
     tasks: {task: string, done: boolean}[]
 } =  fs.readFile("tasks.json")
 
-// glassine[implements=1]
+// glassware[implements=1]
 function printTasks() {
     console.log("Tasks")
     for (const task of tasks.taskfile) {
@@ -66,7 +68,7 @@ function printTasks() {
     }
 }
 
-// glassine[implements=2]
+// glassware[implements=2]
 function addTask() {
     task = {
         name: process.argv[3],
@@ -81,18 +83,47 @@ if (process.argv[2] === "show") {
 }
 ```
 
-Now, if we run `glassine` we can see that the requirements are met,
+Now, if we run `glassware` we can see that the requirements are met,
 
 ```bash
-$ glassine
+$ glassware
 > - All requirements implemented
 > - 6 lines of unattributed code
-> - 2 untested requirements
-> - 2 undocumented requirements
 ```
 
-Hang on though, what's this "unattributed code" stat at the end? This is telling us that glassine doesn't know what the last six lines of code in the 
+Hang on though, what's this "unattributed code" stat at the end? This is telling us that glassware doesn't know what the last six lines of code in the file are for. We _could_ fix this by adding a new feature, which just describes that there is a part of the codebase which parses command line arguments, but this feels a bit redundant. Instead, we add a new section to our readme:
 
+```markdown
+# Taskalot 
+
+...
+
+## Design
+
+The command line interface is parsed in main.js and work is dispatched to the implementation functions. <design id=1 />
+```
+
+Now, we update our glassware annotations in the source code:
+
+```typescript
+...
+
+// glassware-begin[design=1]
+if (process.argv[2] === "show") {
+    printTasks()
+} else if (process.argv[2] === "add") {
+    addTask()
+}
+// glassware-end[design=1]
+```
+
+Now when we run glassware again:
+
+```bash
+$ glassware
+> - All requirements implemented
+> - All code attributed
+```
 
 
 ## Thoughts
