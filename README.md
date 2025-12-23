@@ -8,7 +8,7 @@ Glassware is a tool for understanding software projects by linking prose documen
 
 Let's say you're working on a task tracking app. This is a small project so you've written an infomal requirements document in README.md:
 
-```
+```markdown
 # Taskalot
 
 Taskalot is a task tracking tool which:
@@ -31,13 +31,13 @@ This has initialized Glassware in the current directory, using README.md as the 
 The first thing we need to do is annotate the document with requirements:
 
 
-```
+```markdown
 # Taskalot
 
 Taskalot is a task tracking tool which:
 
 * Manages a JSON file containing todo list items <requirement id=1 />
-* Presents a simple command line interface for managing items <requirement id =2 />
+* Presents a simple command line interface for managing items <requirement id=2 />
 ```
 
 Now if we run Glassware;
@@ -125,8 +125,82 @@ $ glassware
 > - All code attributed
 ```
 
+Okay great, we've got a first version of this working, now we want to bring a collaborator on board and it would be nice if they could understand the basic structure of the todo list without reading the code. Let's add a specification, to do this we first modify README.md
+
+
+```markdown
+# Taskalot
+
+Taskalot is a task tracking tool which:
+
+* Manages a JSON file containing todo list items <requirement id=1 needs="specification"/>
+* Presents a simple command line interface for managing items <requirement id=2 />
+```
+
+Now we run glassware:
+
+```bash
+$ glassware
+> - All requirements implemented
+> - One requirements needs specification
+```
+
+Now, later in the markdown file we write this:
+
+```markdown
+## Todo List File Schema
+<specification for=requirement.1 />
+
+The todo list file is formatted according to this JSON schema:
+
+~~~json
+{
+    "type": "object",
+    "properties": {
+        "tasks": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "task": { "type": "string" },
+                    "done": { "type": "boolean" }
+                }
+            }
+        }
+    }
+}
+~~~
+```
+
+Running glassware again reports that everything is specified.
+
+## Conceptual Overview
+
+Codebases are often difficult to understand because there are a huge number of implicit relationships between different parts of the text which can only really be understood by reference to existing conventions and by reading the text in detail. You may be familiar with the kinds of questions this raises as you're reading through the code. "Where are the tests for this function?", "why do we close and reopen this file here?", "why is this data type called *Reader"?
+
+The idea behind Glassware is to make these relationships explicit. In the example above this took the form of saying that part of the README is a "requirement" and that some other part of the codebase is the "implementation" of that requirement. Other examples might be saying that some section of (e.g.) DESIGN.md is a
+"specification" and that some part of the codebase is an "implementation" of the specification and some other part is a "test" for the specification.
+
+Exactly what these relationships are will be up to each project, what glassware gives you is a set of tools for building a graph database over your codebase.
+
+
+## How Glassware works
+
+Glassware is a tool for tracing relations between different kinds of document. A "relation" is a very general thing, it's a statement that some chunk of text in this document is related to some chunk of text in another document, it's up to individual projects to decide what a relationship means for that project. Once you have these relationships though, it's possible to write queries.
+
+The example above used a common workflow where there is a document that contains requirements and then there are source code documents with sections of text which are related to the requirements they fulfill. This then allows us to write these queries:
+
+* Which requirements don't have implementations (source code which is related to them)
+* What code doesn't have requirements that cover them
+
+Different projects will have different workflows, some might follow this structure of having a README that contains requirements that are linked to their implementations, but they might also require that every implementation have a test. Glassware understands a codebase as a graph database, with policies about the relations on the graph expressed in a configuration file.
+
+
+
 
 ## Thoughts
+
+This is a scratch space of things I'm thinking about.
 
 ### Possible workflows
 
