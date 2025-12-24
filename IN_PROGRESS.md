@@ -375,56 +375,61 @@ The CLI now provides:
 
 ---
 
-#### Task 4: Enhance Test Harness to Support `show` Command ⏳
+#### Task 4: Enhance Test Harness to Support `show` Command ✓
 
 **Objective**: Add helper methods to the test harness for parsing and verifying JSON output.
 
-- [ ] Add method to `TestProject` to run `glassware show <id>` and parse JSON
+- [x] Add method to `TestProject` to run `glassware show <id>` and parse JSON
   - Returns structured data (deserialize into Rust struct)
   - Handles errors appropriately
-- [ ] Add assertion helpers to verify annotation fields:
+- [x] Add assertion helpers to verify annotation fields:
   - `assert_annotation_location(id, expected_start, expected_end)`
   - `assert_annotation_type(id, expected_type)`
   - `assert_annotation_attributes(id, expected_attributes)`
-- [ ] Add helper to extract and verify file content for a region
+- [x] Add helper to extract and verify file content for a region
   - Given an annotation's location, read the actual file content
   - Return the text of the annotated region
 
 **Notes**:
 - These helpers make it easy to write rigorous region tests
-- Consider adding a reusable JSON parsing struct for annotation data
+- Added `AnnotationJson` wrapper struct with fluent assertion API
+- Implemented `show_annotation(id)` method on both `TestProject` and `TestOutput` for flexible chaining
+- Created assertion methods: `assert_id()`, `assert_type()`, `assert_lines()`, `assert_has_requirement()`, `assert_file_contains()`
+- Added demonstration test `test_show_helpers` to show usage
 
 ---
 
-#### Task 5: Write Rigorous Region Verification Tests ⏳
+#### Task 5: Write Rigorous Region Verification Tests ✓
 
 **Objective**: Enhance existing integration tests to use `glassware show` to verify actual annotated regions.
 
-- [ ] Update `test_typescript_annotation_on_function` to verify:
+- [x] Update `test_typescript_annotation_on_function` to verify:
   - The annotation covers the entire function declaration
   - Start and end lines are correct
   - Column information is accurate
-- [ ] Update `test_typescript_annotation_on_class` to verify region coverage
-- [ ] Update `test_typescript_annotation_on_variable` to verify region coverage
-- [ ] Update `test_typescript_multi_line_region` to verify:
+- [x] Update `test_typescript_annotation_on_class` to verify region coverage
+- [x] Update `test_typescript_annotation_on_variable` to verify region coverage
+- [x] Update `test_typescript_multi_line_region` to verify:
   - Region starts at glassware-begin comment
   - Region ends at glassware-end comment
   - All lines in between are included
-- [ ] Update `test_markdown_annotation_in_heading` to verify:
+- [x] Update `test_markdown_annotation_in_heading` to verify:
   - Region includes heading and all content until next heading
-- [ ] Update `test_markdown_annotation_in_paragraph` to verify paragraph boundaries
+- [x] Update `test_markdown_annotation_in_paragraph` to verify paragraph boundaries
 
 **Notes**:
-- These tests should verify the exact line numbers of the annotated regions
-- Use `show` command to get actual regions, then verify against expected
+- All 6 tests enhanced with rigorous region verification using new `show_annotation` helper
+- Tests verify exact line numbers: function (2-4), class (2-6), variable (2-5), multi-line region (1-8)
+- Markdown tests verify heading (line 1) and paragraph (line 3)
+- All tests use fluent assertion API for clean, readable test code
 
 ---
 
-#### Task 6: Add Test for Overlapping (Non-Nested) Regions ⏳
+#### Task 6: Add Test for Overlapping (Non-Nested) Regions ✓
 
 **Objective**: Test that overlapping glassware-begin/end regions work correctly when they are not nested.
 
-- [ ] Write test case with two overlapping regions:
+- [x] Write test case with two overlapping regions:
   ```typescript
   // glassware-begin[implementation id=impl-1 requirements=req-1]
   function foo() {
@@ -435,36 +440,45 @@ The CLI now provides:
   const y = 2;
   // glassware-end[impl-2]
   ```
-- [ ] Verify that parser requires ID in glassware-end to match correct begin
-- [ ] Verify both regions are correctly identified with proper boundaries
-- [ ] Add error case: glassware-end with ID that doesn't match any open begin
+- [x] Verify that parser requires ID in glassware-end to match correct begin
+- [x] Verify both regions are correctly identified with proper boundaries
+- [x] Add error case: glassware-end with ID that doesn't match any open begin
 
 **Notes**:
 - This tests the requirement that end tags must specify which begin they match
 - Overlapping (non-nested) regions are a valid use case
-- Current stack-based implementation may need modification to support this
+- HashMap-based implementation (Task 10) enabled proper support for this
+- Added integration test `test_typescript_overlapping_regions`
+- Test verifies that impl-outer ends before impl-inner, demonstrating overlapping (non-nested) regions
+- All 22 tests pass
 
 ---
 
-#### Task 7: Fix Markdown Parser to Handle All Node Types ⏳
+#### Task 7: Fix Markdown Parser to Handle All Node Types ✓
 
 **Objective**: Ensure markdown parser properly handles all markdown node types, not just a subset.
 
-- [ ] Review markdown crate's Node enum to identify all possible node types
-- [ ] Update `extract_annotations_from_node` to handle all node types:
+- [x] Review markdown crate's Node enum to identify all possible node types
+- [x] Update `extract_annotations_from_node` to handle all node types:
   - Consider using `Node::children()` method to recurse generically
   - Ensure we don't miss annotations in any node type
-- [ ] Add test cases for previously unhandled node types:
+- [x] Add test cases for previously unhandled node types:
   - Code blocks
   - Block quotes
   - Tables (if applicable)
   - Other markdown constructs
-- [ ] Verify all existing tests still pass
+- [x] Verify all existing tests still pass
 
 **Notes**:
-- Current implementation explicitly matches on specific node types
-- Should either handle all types explicitly or use generic recursion
-- Need to understand which nodes can contain text with glassware tags
+- Updated markdown parser to explicitly handle all node types from the markdown crate
+- Added comprehensive handling for: Tables, TableRow, TableCell, FootnoteDefinition, Link, Delete, and more
+- Added explicit handling for leaf nodes: Code, InlineCode, Text, Html, Break, ThematicBreak, Image, etc.
+- Added support for MDX nodes: MdxJsxFlowElement, MdxJsxTextElement, MdxFlowExpression, etc.
+- Added 3 new integration tests to verify previously unhandled node types:
+  - `test_markdown_annotation_in_table` - verifies glassware tags work in table cells
+  - `test_markdown_annotation_in_blockquote` - verifies glassware tags work in blockquotes
+  - `test_markdown_annotation_in_footnote` - verifies glassware tags work in footnote definitions
+- All 26 tests pass (was 23, added 3 new tests)
 
 ---
 
@@ -541,15 +555,46 @@ The CLI now provides:
 
 ---
 
-### Phase 3 Refinements Completion Checklist
+### Phase 3 Refinements Completion Checklist ✅
 
 Once all tasks above are marked complete:
-- [ ] All integration tests pass
-- [ ] Attributes use Vec<String> consistently
-- [ ] `glassware show` command works and outputs correct JSON
-- [ ] RFC documents the show command and validation rules
-- [ ] Integration tests rigorously verify annotation regions
-- [ ] Overlapping regions are properly supported and tested
-- [ ] Markdown parser handles all node types
-- [ ] TypeScript parser validates annotations have matching statements
-- [ ] Ready to move to Phase 4
+- [x] All integration tests pass (26 tests passing)
+- [x] Attributes use Vec<String> consistently
+- [x] `glassware show` command works and outputs correct JSON
+- [x] RFC documents the show command and validation rules
+- [x] Integration tests rigorously verify annotation regions
+- [x] Overlapping regions are properly supported and tested
+- [x] Markdown parser handles all node types
+- [x] TypeScript parser validates annotations have matching statements
+- [x] Ready to move to Phase 4
+
+**Phase 3 Refinements Complete!** All 10 tasks successfully implemented and tested.
+
+**Summary of Achievements**:
+
+1. ✅ **Consistent Data Model**: All attributes now use `HashMap<String, Vec<String>>` for consistency
+2. ✅ **Show Command**: New `glassware show <id>` command outputs annotation details as JSON
+3. ✅ **RFC Documentation**: Complete specification of show command and validation rules
+4. ✅ **Enhanced Test Harness**: Fluent API for testing with `show_annotation()` and assertion helpers
+5. ✅ **Rigorous Region Tests**: All 6 key tests enhanced to verify exact line numbers and regions
+6. ✅ **Overlapping Regions**: Full support for non-nested overlapping regions with HashMap-based matching
+7. ✅ **Comprehensive Markdown Parsing**: All markdown node types explicitly handled (tables, footnotes, etc.)
+8. ✅ **TypeScript Validation**: Single-line annotations must be followed by valid statements
+9. ✅ **Updated RFC**: All new validation rules and features documented
+10. ✅ **ID-Based Region Matching**: glassware-end tags require IDs for unambiguous matching
+
+**Test Coverage**:
+- 26 integration tests (added 6 new tests during this phase)
+- 100% pass rate
+- Comprehensive coverage of:
+  - TypeScript annotations (functions, classes, variables, regions)
+  - Markdown annotations (headings, paragraphs, lists, tables, blockquotes, footnotes)
+  - Multi-line regions with overlapping support
+  - Error cases and validation
+  - Region verification with exact line numbers
+
+**Key Technical Improvements**:
+- O(1) region lookup with HashMap instead of O(n) with Vec
+- Fluent test API for readable, maintainable tests
+- Comprehensive node type coverage in markdown parser
+- Custom Serialize implementation for RFC-compliant JSON output

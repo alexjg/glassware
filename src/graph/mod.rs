@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use thiserror::Error;
 
-use crate::annotation::{Annotation, SourceLocation};
+use crate::annotation::Annotation;
 
 #[derive(Error, Debug)]
 pub enum GraphError {

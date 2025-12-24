@@ -108,9 +108,109 @@ mod test_harness {
             }
         }
 
+        /// Run `glassware show <id>` and parse the JSON output
+        pub fn show_annotation(self, id: &str) -> AnnotationJson {
+            let output = self.run_glassware_with_args(&["show", id])
+                .assert_success();
+
+            let json: serde_json::Value = serde_json::from_str(&output.stdout)
+                .expect("Failed to parse JSON from show command");
+
+            AnnotationJson {
+                _output: output,
+                json,
+            }
+        }
+
         /// Get the project path (useful for advanced scenarios)
         pub fn path(&self) -> &Path {
             &self.path
+        }
+    }
+
+    /// Wrapper for annotation JSON with helper methods
+    pub struct AnnotationJson {
+        _output: TestOutput,
+        json: serde_json::Value,
+    }
+
+    impl AnnotationJson {
+        /// Get the raw JSON value
+        pub fn json(&self) -> &serde_json::Value {
+            &self.json
+        }
+
+        /// Assert the annotation has the expected ID
+        pub fn assert_id(self, expected: &str) -> Self {
+            assert_eq!(
+                self.json["id"].as_str().unwrap(),
+                expected,
+                "Expected annotation ID '{}', got '{}'",
+                expected,
+                self.json["id"]
+            );
+            self
+        }
+
+        /// Assert the annotation has the expected type
+        pub fn assert_type(self, expected: &str) -> Self {
+            assert_eq!(
+                self.json["type"].as_str().unwrap(),
+                expected,
+                "Expected annotation type '{}', got '{}'",
+                expected,
+                self.json["type"]
+            );
+            self
+        }
+
+        /// Assert the annotation location spans the expected lines
+        pub fn assert_lines(self, start: usize, end: usize) -> Self {
+            assert_eq!(
+                self.json["location"]["start_line"].as_u64().unwrap() as usize,
+                start,
+                "Expected start_line {}, got {}",
+                start,
+                self.json["location"]["start_line"]
+            );
+            assert_eq!(
+                self.json["location"]["end_line"].as_u64().unwrap() as usize,
+                end,
+                "Expected end_line {}, got {}",
+                end,
+                self.json["location"]["end_line"]
+            );
+            self
+        }
+
+        /// Assert the annotation has the expected requirement
+        pub fn assert_has_requirement(self, req_id: &str) -> Self {
+            let requirements = self.json["attributes"]["requirements"]
+                .as_array()
+                .expect("requirements should be an array");
+
+            assert!(
+                requirements.iter().any(|r| r.as_str() == Some(req_id)),
+                "Expected requirements to contain '{}', got {:?}",
+                req_id,
+                requirements
+            );
+            self
+        }
+
+        /// Assert the annotation's file path contains the expected string
+        pub fn assert_file_contains(self, expected: &str) -> Self {
+            let file_path = self.json["location"]["file_path"]
+                .as_str()
+                .expect("file_path should be a string");
+
+            assert!(
+                file_path.contains(expected),
+                "Expected file_path to contain '{}', got '{}'",
+                expected,
+                file_path
+            );
+            self
         }
     }
 
@@ -193,6 +293,12 @@ mod test_harness {
         /// Get exit status for custom assertions
         pub fn status(&self) -> ExitStatus {
             self.status
+        }
+
+        /// Run `glassware show <id>` and parse the JSON output
+        /// This allows chaining after other assertions
+        pub fn show_annotation(self, id: &str) -> AnnotationJson {
+            self._project.show_annotation(id)
         }
     }
 }
@@ -345,7 +451,12 @@ fn test_markdown_annotation_in_heading() {
         "#)
         .run_glassware()
         .assert_stdout_contains("1 total")
-        .assert_stdout_contains("req-heading");
+        .assert_stdout_contains("req-heading")
+        .show_annotation("req-heading")
+        .assert_id("req-heading")
+        .assert_type("requirement")
+        .assert_file_contains("design/reqs.md")
+        .assert_lines(1, 1); // Heading line only
 }
 
 #[test]
@@ -358,7 +469,12 @@ fn test_markdown_annotation_in_paragraph() {
         "#)
         .run_glassware()
         .assert_stdout_contains("1 total")
-        .assert_stdout_contains("req-para");
+        .assert_stdout_contains("req-para")
+        .show_annotation("req-para")
+        .assert_id("req-para")
+        .assert_type("requirement")
+        .assert_file_contains("design/reqs.md")
+        .assert_lines(3, 3); // Single paragraph on line 3
 }
 
 #[test]
@@ -375,7 +491,13 @@ fn test_typescript_annotation_on_function() {
         "#)
         .run_glassware()
         .assert_success()
-        .assert_stdout_contains("All requirements are implemented");
+        .assert_stdout_contains("All requirements are implemented")
+        .show_annotation("impl-func")
+        .assert_id("impl-func")
+        .assert_type("implementation")
+        .assert_has_requirement("req-func")
+        .assert_file_contains("src/processor.ts")
+        .assert_lines(2, 4); // Function declaration spans lines 2-4
 }
 
 #[test]
@@ -394,7 +516,13 @@ fn test_typescript_annotation_on_class() {
         "#)
         .run_glassware()
         .assert_success()
-        .assert_stdout_contains("All requirements are implemented");
+        .assert_stdout_contains("All requirements are implemented")
+        .show_annotation("impl-class")
+        .assert_id("impl-class")
+        .assert_type("implementation")
+        .assert_has_requirement("req-class")
+        .assert_file_contains("src/handler.ts")
+        .assert_lines(2, 6); // Class declaration spans lines 2-6
 }
 
 #[test]
@@ -412,7 +540,13 @@ fn test_typescript_annotation_on_variable() {
         "#)
         .run_glassware()
         .assert_success()
-        .assert_stdout_contains("All requirements are implemented");
+        .assert_stdout_contains("All requirements are implemented")
+        .show_annotation("impl-var")
+        .assert_id("impl-var")
+        .assert_type("implementation")
+        .assert_has_requirement("req-var")
+        .assert_file_contains("src/config.ts")
+        .assert_lines(2, 5); // Variable declaration spans lines 2-5
 }
 
 #[test]
@@ -433,7 +567,13 @@ fn test_typescript_multi_line_region() {
         "#)
         .run_glassware()
         .assert_success()
-        .assert_stdout_contains("All requirements are implemented");
+        .assert_stdout_contains("All requirements are implemented")
+        .show_annotation("impl-region")
+        .assert_id("impl-region")
+        .assert_type("implementation")
+        .assert_has_requirement("req-region")
+        .assert_file_contains("src/logic.ts")
+        .assert_lines(1, 8); // Region from glassware-begin (line 1) to glassware-end (line 8)
 }
 
 #[test]
@@ -554,4 +694,101 @@ fn test_typescript_annotation_without_statement() {
         .run_glassware()
         .assert_failure()
         .assert_stderr_contains("not followed by a valid statement");
+}
+
+#[test]
+fn test_typescript_overlapping_regions() {
+    TestProject::new()
+        .with_markdown("design/reqs.md", r#"
+            * Requirement 1 <glassware type="requirement" id="req-overlap-1" />
+            * Requirement 2 <glassware type="requirement" id="req-overlap-2" />
+        "#)
+        .with_typescript("src/overlap.ts", r#"
+            // glassware-begin[type=implementation, id=impl-outer, requirements=req-overlap-1]
+            function outerFunction() {
+                // glassware-begin[type=implementation, id=impl-inner, requirements=req-overlap-2]
+                const x = 1;
+            }
+            // glassware-end[impl-outer]
+            const y = 2;
+            // glassware-end[impl-inner]
+        "#)
+        .run_glassware()
+        .assert_success()
+        .assert_stdout_contains("All requirements are implemented");
+}
+
+#[test]
+fn test_show_helpers() {
+    TestProject::new()
+        .with_markdown("design/test.md", r#"
+            * Requirement <glassware type="requirement" id="req-helper" />
+        "#)
+        .with_typescript("src/impl.ts", r#"
+            // glassware[type=implementation, id=impl-helper, requirements=req-helper]
+            function doWork() {
+                return 42;
+            }
+        "#)
+        .show_annotation("impl-helper")
+        .assert_id("impl-helper")
+        .assert_type("implementation")
+        .assert_has_requirement("req-helper")
+        .assert_file_contains("src/impl.ts")
+        .assert_lines(2, 4);
+}
+
+#[test]
+fn test_markdown_annotation_in_table() {
+    TestProject::new()
+        .with_markdown("design/reqs.md", r#"
+            # Requirements Table
+
+            | Feature | Description |
+            |---------|-------------|
+            | Auth | User authentication <glassware type="requirement" id="req-table" /> |
+        "#)
+        .run_glassware()
+        .assert_stdout_contains("1 total")
+        .assert_stdout_contains("req-table")
+        .show_annotation("req-table")
+        .assert_id("req-table")
+        .assert_type("requirement")
+        .assert_file_contains("design/reqs.md");
+}
+
+#[test]
+fn test_markdown_annotation_in_blockquote() {
+    TestProject::new()
+        .with_markdown("design/reqs.md", r#"
+            # Requirements
+
+            > Important: The system must be secure. <glassware type="requirement" id="req-quote" />
+        "#)
+        .run_glassware()
+        .assert_stdout_contains("1 total")
+        .assert_stdout_contains("req-quote")
+        .show_annotation("req-quote")
+        .assert_id("req-quote")
+        .assert_type("requirement")
+        .assert_file_contains("design/reqs.md");
+}
+
+#[test]
+fn test_markdown_annotation_in_footnote() {
+    TestProject::new()
+        .with_markdown("design/reqs.md", r#"
+            # Requirements
+
+            See the security requirement[^1].
+
+            [^1]: Must implement encryption <glassware type="requirement" id="req-footnote" />
+        "#)
+        .run_glassware()
+        .assert_stdout_contains("1 total")
+        .assert_stdout_contains("req-footnote")
+        .show_annotation("req-footnote")
+        .assert_id("req-footnote")
+        .assert_type("requirement")
+        .assert_file_contains("design/reqs.md");
 }

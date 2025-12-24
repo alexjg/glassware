@@ -90,11 +90,128 @@ fn extract_annotations_from_node(
             }
         }
 
-        // For other node types, continue recursing if they have children
-        _ => {
-            // Many other node types don't need special handling
-            // HTML nodes are handled as children of other nodes, not as standalone nodes
+        // Tables and their components
+        Node::Table(table) => {
+            for child in &table.children {
+                extract_annotations_from_node(child, path, content, annotations)?;
+            }
         }
+
+        Node::TableRow(row) => {
+            for child in &row.children {
+                extract_annotations_from_node(child, path, content, annotations)?;
+            }
+        }
+
+        Node::TableCell(cell) => {
+            if let Some(annotation) = find_glassware_tag_in_children(&cell.children, path, &cell.position, content)? {
+                annotations.push(annotation);
+            }
+
+            for child in &cell.children {
+                extract_annotations_from_node(child, path, content, annotations)?;
+            }
+        }
+
+        // Footnote definition
+        Node::FootnoteDefinition(def) => {
+            if let Some(annotation) = find_glassware_tag_in_children(&def.children, path, &def.position, content)? {
+                annotations.push(annotation);
+            }
+
+            for child in &def.children {
+                extract_annotations_from_node(child, path, content, annotations)?;
+            }
+        }
+
+        // Definition (for definition lists if supported)
+        Node::Definition(_) => {
+            // Definition nodes don't have children in the markdown AST
+            // They represent link/image reference definitions
+        }
+
+        // Code blocks - we don't parse glassware tags inside code
+        Node::Code(_) => {
+            // Code blocks should not contain glassware annotations
+        }
+
+        // Inline code - also skip
+        Node::InlineCode(_) => {
+            // Inline code should not contain glassware annotations
+        }
+
+        // Other inline elements that might contain text
+        Node::Link(link) => {
+            for child in &link.children {
+                extract_annotations_from_node(child, path, content, annotations)?;
+            }
+        }
+
+        Node::Image(_) => {
+            // Images don't have traversable children in this context
+        }
+
+        // Text and HTML nodes are leaf nodes, handled by parent
+        Node::Text(_) | Node::Html(_) => {
+            // These are handled by find_glassware_tag_in_children
+        }
+
+        // Other inline formatting
+        Node::Emphasis(emp) => {
+            for child in &emp.children {
+                extract_annotations_from_node(child, path, content, annotations)?;
+            }
+        }
+
+        Node::Strong(strong) => {
+            for child in &strong.children {
+                extract_annotations_from_node(child, path, content, annotations)?;
+            }
+        }
+
+        Node::Delete(del) => {
+            for child in &del.children {
+                extract_annotations_from_node(child, path, content, annotations)?;
+            }
+        }
+
+        // Breaks and thematic breaks are leaf nodes
+        Node::Break(_) | Node::ThematicBreak(_) => {}
+
+        // Footnote reference (inline)
+        Node::FootnoteReference(_) => {}
+
+        // Image reference and link reference are inline
+        Node::ImageReference(_) | Node::LinkReference(_) => {}
+
+        // YAML/TOML frontmatter
+        Node::Yaml(_) | Node::Toml(_) => {
+            // Frontmatter should not contain glassware annotations
+        }
+
+        // Math nodes (if GFM or similar extension is enabled)
+        Node::Math(_) | Node::InlineMath(_) => {
+            // Math should not contain glassware annotations
+        }
+
+        // MdxJsxFlowElement and other MDX nodes (if MDX support is present)
+        Node::MdxJsxFlowElement(elem) => {
+            for child in &elem.children {
+                extract_annotations_from_node(child, path, content, annotations)?;
+            }
+        }
+
+        Node::MdxJsxTextElement(elem) => {
+            for child in &elem.children {
+                extract_annotations_from_node(child, path, content, annotations)?;
+            }
+        }
+
+        // MDX expression nodes
+        Node::MdxFlowExpression(_) | Node::MdxTextExpression(_) => {}
+
+        // MDX ESM
+        Node::MdxjsEsm(_) => {}
     }
 
     Ok(())
