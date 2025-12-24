@@ -26,8 +26,9 @@ pub fn find_project_root() -> Result<PathBuf, ProjectError> {
 
 /// Scan all markdown files in the design/ directory for annotations.
 pub fn scan_markdown_files(root: &Path) -> anyhow::Result<Vec<Annotation>> {
-    let pattern = root.join("design").join("*.md");
-    let pattern_str = pattern.to_string_lossy();
+    // Build the glob pattern as a string (not using path join for the wildcard)
+    let design_dir = root.join("design");
+    let pattern_str = format!("{}/*.md", design_dir.display());
 
     let mut annotations = Vec::new();
 

@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use thiserror::Error;
 
-use crate::annotation::Annotation;
+use crate::annotation::{Annotation, SourceLocation};
 
 #[derive(Error, Debug)]
 pub enum GraphError {
@@ -42,16 +42,8 @@ impl Graph {
             if let Some(existing) = nodes.get(&annotation.id) {
                 return Err(GraphError::DuplicateId {
                     id: annotation.id.clone(),
-                    first_location: format!(
-                        "{}:{}",
-                        existing.location.file_path.display(),
-                        existing.location.start_line
-                    ),
-                    duplicate_location: format!(
-                        "{}:{}",
-                        annotation.location.file_path.display(),
-                        annotation.location.start_line
-                    ),
+                    first_location: existing.location.display(),
+                    duplicate_location: annotation.location.display(),
                 });
             }
             nodes.insert(annotation.id.clone(), annotation);
@@ -128,5 +120,10 @@ impl Graph {
     #[expect(dead_code)]
     pub fn node_count(&self) -> usize {
         self.nodes.len()
+    }
+
+    /// Get a specific annotation by its ID.
+    pub fn get_annotation(&self, id: &str) -> Option<&Annotation> {
+        self.nodes.get(id)
     }
 }

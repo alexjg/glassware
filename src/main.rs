@@ -11,7 +11,7 @@ use project::find_project_root;
 
 fn main() {
     // Parse CLI args (validates flags/options)
-    let _cli = Cli::parse();
+    let cli = Cli::parse();
 
     // Find project root
     let root = match find_project_root() {
@@ -22,8 +22,8 @@ fn main() {
         }
     };
 
-    // Run the default command
-    match cli::run_default_command(&root) {
+    // Run the command
+    match cli::run_command(&root, cli.command) {
         Ok(code) => std::process::exit(code),
         Err(e) => {
             eprintln!("Error: {}", e);

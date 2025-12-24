@@ -50,13 +50,42 @@ mod test_harness {
                     .expect(&format!("Failed to create parent directories for {}", path));
             }
 
-            // Write content (trimmed for cleaner multiline literals)
-            std::fs::write(&file_path, content.trim())
+            // Dedent content: remove common leading whitespace from all lines
+            let dedented = dedent(content);
+            std::fs::write(&file_path, dedented.trim())
                 .expect(&format!("Failed to write file {}", path));
 
             self
         }
+    }
 
+    /// Remove common leading whitespace from all lines
+    fn dedent(s: &str) -> String {
+        let lines: Vec<&str> = s.lines().collect();
+
+        // Find minimum indentation (excluding empty lines)
+        let min_indent = lines
+            .iter()
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| line.len() - line.trim_start().len())
+            .min()
+            .unwrap_or(0);
+
+        // Remove that amount of indentation from each line
+        lines
+            .iter()
+            .map(|line| {
+                if line.len() >= min_indent {
+                    &line[min_indent..]
+                } else {
+                    line
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    impl TestProject {
         /// Run the glassware binary with no arguments
         pub fn run_glassware(self) -> TestOutput {
             self.run_glassware_with_args(&[])
@@ -121,9 +150,10 @@ mod test_harness {
         pub fn assert_stdout_contains(self, expected: &str) -> Self {
             assert!(
                 self.stdout.contains(expected),
-                "Expected stdout to contain '{}'\nActual stdout: {}",
+                "Expected stdout to contain '{}'\nActual stdout: {}\nStderr: {}",
                 expected,
-                self.stdout
+                self.stdout,
+                self.stderr
             );
             self
         }
@@ -280,4 +310,235 @@ fn test_error_on_missing_requirement_reference() {
         .run_glassware()
         .assert_failure()
         .assert_stderr_contains("non-existent-req");
+}
+
+#[test]
+fn test_multiple_requirements_comma_separated() {
+    TestProject::new()
+        .with_markdown("design/reqs.md", r#"
+            # Requirements
+            * Requirement A <glassware type="requirement" id="req-a" />
+            * Requirement B <glassware type="requirement" id="req-b" />
+            * Requirement C <glassware type="requirement" id="req-c" />
+        "#)
+        .with_typescript("src/impl.ts", r#"
+            // glassware[type=implementation, id=impl-abc, requirements=req-a,req-b,req-c]
+            function implementAll() {
+                // Implements all three requirements
+            }
+        "#)
+        .run_glassware()
+        .assert_success()
+        .assert_stdout_contains("3 total")
+        .assert_stdout_contains("3 implemented")
+        .assert_stdout_contains("0 unimplemented")
+        .assert_stdout_contains("All requirements are implemented");
+}
+
+#[test]
+fn test_markdown_annotation_in_heading() {
+    TestProject::new()
+        .with_markdown("design/reqs.md", r#"
+            # Important Feature <glassware type="requirement" id="req-heading" />
+
+            Some description text here.
+        "#)
+        .run_glassware()
+        .assert_stdout_contains("1 total")
+        .assert_stdout_contains("req-heading");
+}
+
+#[test]
+fn test_markdown_annotation_in_paragraph() {
+    TestProject::new()
+        .with_markdown("design/reqs.md", r#"
+            # Requirements
+
+            The system must handle errors gracefully. <glassware type="requirement" id="req-para" />
+        "#)
+        .run_glassware()
+        .assert_stdout_contains("1 total")
+        .assert_stdout_contains("req-para");
+}
+
+#[test]
+fn test_typescript_annotation_on_function() {
+    TestProject::new()
+        .with_markdown("design/reqs.md", r#"
+            * Must process data <glassware type="requirement" id="req-func" />
+        "#)
+        .with_typescript("src/processor.ts", r#"
+            // glassware[type=implementation, id=impl-func, requirements=req-func]
+            function processData(data: string): string {
+                return data.toUpperCase();
+            }
+        "#)
+        .run_glassware()
+        .assert_success()
+        .assert_stdout_contains("All requirements are implemented");
+}
+
+#[test]
+fn test_typescript_annotation_on_class() {
+    TestProject::new()
+        .with_markdown("design/reqs.md", r#"
+            * Must have a Handler class <glassware type="requirement" id="req-class" />
+        "#)
+        .with_typescript("src/handler.ts", r#"
+            // glassware[type=implementation, id=impl-class, requirements=req-class]
+            class Handler {
+                handle() {
+                    console.log("handling");
+                }
+            }
+        "#)
+        .run_glassware()
+        .assert_success()
+        .assert_stdout_contains("All requirements are implemented");
+}
+
+#[test]
+fn test_typescript_annotation_on_variable() {
+    TestProject::new()
+        .with_markdown("design/reqs.md", r#"
+            * Must export config <glassware type="requirement" id="req-var" />
+        "#)
+        .with_typescript("src/config.ts", r#"
+            // glassware[type=implementation, id=impl-var, requirements=req-var]
+            const config = {
+                debug: true,
+                port: 3000
+            };
+        "#)
+        .run_glassware()
+        .assert_success()
+        .assert_stdout_contains("All requirements are implemented");
+}
+
+#[test]
+fn test_typescript_multi_line_region() {
+    TestProject::new()
+        .with_markdown("design/reqs.md", r#"
+            * Must handle complex logic <glassware type="requirement" id="req-region" />
+        "#)
+        .with_typescript("src/logic.ts", r#"
+            // glassware-begin[type=implementation, id=impl-region, requirements=req-region]
+            if (condition) {
+                doSomething();
+            } else {
+                doSomethingElse();
+            }
+            console.log("done");
+            // glassware-end
+        "#)
+        .run_glassware()
+        .assert_success()
+        .assert_stdout_contains("All requirements are implemented");
+}
+
+#[test]
+fn test_typescript_multiple_regions() {
+    TestProject::new()
+        .with_markdown("design/reqs.md", r#"
+            * Requirement 1 <glassware type="requirement" id="req-1" />
+            * Requirement 2 <glassware type="requirement" id="req-2" />
+        "#)
+        .with_typescript("src/multi.ts", r#"
+            // glassware-begin[type=implementation, id=impl-1, requirements=req-1]
+            function first() {
+                return 1;
+            }
+            // glassware-end
+
+            // glassware-begin[type=implementation, id=impl-2, requirements=req-2]
+            function second() {
+                return 2;
+            }
+            // glassware-end
+        "#)
+        .run_glassware()
+        .assert_success()
+        .assert_stdout_contains("All requirements are implemented");
+}
+
+#[test]
+fn test_typescript_unmatched_begin() {
+    TestProject::new()
+        .with_typescript("src/bad.ts", r#"
+            // glassware-begin[type=implementation, id=impl-bad, requirements=req-bad]
+            function something() {}
+            // Missing glassware-end
+        "#)
+        .run_glassware()
+        .assert_failure()
+        .assert_stderr_contains("Unmatched glassware-begin");
+}
+
+#[test]
+fn test_typescript_unmatched_end() {
+    TestProject::new()
+        .with_typescript("src/bad.ts", r#"
+            function something() {}
+            // glassware-end
+        "#)
+        .run_glassware()
+        .assert_failure()
+        .assert_stderr_contains("Unmatched glassware-end");
+}
+
+#[test]
+fn test_show_command_requirement() {
+    let output = TestProject::new()
+        .with_markdown("design/test.md", r#"
+            # Test Requirements
+            * First requirement <glassware type="requirement" id="show-req-001" />
+        "#)
+        .run_glassware_with_args(&["show", "show-req-001"])
+        .assert_success();
+
+    // Parse JSON output
+    let json: serde_json::Value = serde_json::from_str(&output.stdout())
+        .expect("Output should be valid JSON");
+
+    // Verify fields
+    assert_eq!(json["id"], "show-req-001");
+    assert_eq!(json["node_type"], "requirement");
+    assert!(json["location"]["file_path"].as_str().unwrap().contains("design/test.md"));
+    assert!(json["location"]["start_line"].is_number());
+    assert!(json["location"]["end_line"].is_number());
+}
+
+#[test]
+fn test_show_command_implementation() {
+    let output = TestProject::new()
+        .with_markdown("design/reqs.md", r#"
+            * Requirement <glassware type="requirement" id="req-x" />
+        "#)
+        .with_typescript("src/impl.ts", r#"
+            // glassware[type=implementation, id=impl-x, requirements=req-x]
+            function doSomething() {
+                console.log("test");
+            }
+        "#)
+        .run_glassware_with_args(&["show", "impl-x"])
+        .assert_success();
+
+    let json: serde_json::Value = serde_json::from_str(&output.stdout())
+        .expect("Output should be valid JSON");
+
+    assert_eq!(json["id"], "impl-x");
+    assert_eq!(json["node_type"], "implementation");
+    assert_eq!(json["requirements"][0], "req-x");
+    assert!(json["location"]["file_path"].as_str().unwrap().contains("src/impl.ts"));
+}
+
+#[test]
+fn test_show_command_not_found() {
+    TestProject::new()
+        .with_markdown("design/test.md", r#"
+            * Requirement <glassware type="requirement" id="exists" />
+        "#)
+        .run_glassware_with_args(&["show", "does-not-exist"])
+        .assert_failure()
+        .assert_stderr_contains("not found");
 }

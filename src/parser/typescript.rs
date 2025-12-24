@@ -1,6 +1,9 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use oxc_allocator::Allocator;
+use oxc_parser::Parser;
+use oxc_span::{GetSpan, SourceType};
 use regex::Regex;
 
 use crate::annotation::{Annotation, SourceLocation};
@@ -8,18 +11,67 @@ use crate::parser::ParserError;
 
 /// Parse a TypeScript file for glassware implementation annotations.
 ///
-/// Looks for comments matching: `// glassware[type=implementation, id=..., requirements=...]`
+/// Parses the TypeScript file to an AST and looks for glassware comments.
+/// Each comment is associated with the construct it precedes.
 pub fn parse_typescript_file(path: &Path) -> Result<Vec<Annotation>, ParserError> {
-    let content = std::fs::read_to_string(path)?;
+    let source_text = std::fs::read_to_string(path)?;
+    let allocator = Allocator::default();
+
+    // Determine source type based on file extension
+    let source_type = if path.extension().and_then(|s| s.to_str()) == Some("tsx") {
+        SourceType::tsx()
+    } else {
+        SourceType::ts()
+    };
+
+    // Parse the file
+    let ret = Parser::new(&allocator, &source_text, source_type).parse();
+
+    // Check for fatal parsing errors
+    if !ret.errors.is_empty() {
+        return Err(ParserError::ParseError {
+            file: path.display().to_string(),
+            message: format!("TypeScript parsing failed: {:?}", ret.errors[0]),
+        });
+    }
+
+    // Extract annotations from comments and AST
     let mut annotations = Vec::new();
+    extract_annotations_from_comments(&source_text, path, &ret.program, &mut annotations)?;
 
-    // Match // glassware[...] comments
-    // Format: // glassware[key=value, key=value, ...]
-    let comment_pattern =
+    Ok(annotations)
+}
+
+/// Represents a region that's being tracked for glassware-begin/end matching.
+#[derive(Debug)]
+struct Region {
+    id: String,
+    node_type: String,
+    requirements: Vec<String>,
+    attributes: HashMap<String, Vec<String>>,
+    start_line: usize,
+    start_column: usize,
+}
+
+/// Extract annotations from TypeScript single-line comments that match the glassware pattern.
+/// Supports both single-line annotations and multi-line regions with glassware-begin/end.
+fn extract_annotations_from_comments(
+    source_text: &str,
+    path: &Path,
+    program: &oxc_ast::ast::Program,
+    annotations: &mut Vec<Annotation>,
+) -> Result<(), ParserError> {
+    let single_pattern =
         Regex::new(r"//\s*glassware\[([^\]]+)\]").expect("Invalid regex pattern");
+    let begin_pattern =
+        Regex::new(r"//\s*glassware-begin\[([^\]]+)\]").expect("Invalid regex pattern");
+    let end_pattern = Regex::new(r"//\s*glassware-end").expect("Invalid regex pattern");
 
-    for (line_num, line) in content.lines().enumerate() {
-        if let Some(captures) = comment_pattern.captures(line) {
+    let mut region_stack: Vec<Region> = Vec::new();
+
+    for (line_num, line) in source_text.lines().enumerate() {
+        // Check for glassware-begin
+        if let Some(captures) = begin_pattern.captures(line) {
             let attrs_str = captures.get(1).unwrap().as_str();
             let (node_type, id, requirements, attributes) = parse_attributes(attrs_str)?;
 
@@ -30,13 +82,72 @@ pub fn parse_typescript_file(path: &Path) -> Result<Vec<Annotation>, ParserError
                 });
             }
 
+            // Get the column where the comment starts
+            let start_column = line.find("//").unwrap_or(0);
+
+            region_stack.push(Region {
+                id,
+                node_type,
+                requirements,
+                attributes,
+                start_line: line_num,
+                start_column,
+            });
+        }
+        // Check for glassware-end
+        else if end_pattern.is_match(line) {
+            if let Some(region) = region_stack.pop() {
+                // Found matching end for this region
+                let end_column = line.find("//").unwrap_or(0) + line[line.find("//").unwrap_or(0)..].len();
+
+                annotations.push(Annotation {
+                    id: region.id,
+                    node_type: region.node_type,
+                    location: SourceLocation {
+                        file_path: path.to_path_buf(),
+                        start_line: region.start_line + 1, // Convert to 1-indexed
+                        end_line: line_num + 1,             // Convert to 1-indexed
+                        start_column: Some(region.start_column),
+                        end_column: Some(end_column),
+                    },
+                    attributes: region.attributes,
+                    requirements: region.requirements,
+                });
+            } else {
+                return Err(ParserError::ParseError {
+                    file: path.display().to_string(),
+                    message: format!(
+                        "Unmatched glassware-end at line {}",
+                        line_num + 1
+                    ),
+                });
+            }
+        }
+        // Check for single-line annotation
+        else if let Some(captures) = single_pattern.captures(line) {
+            let attrs_str = captures.get(1).unwrap().as_str();
+            let (node_type, id, requirements, attributes) = parse_attributes(attrs_str)?;
+
+            if id.is_empty() {
+                return Err(ParserError::InvalidId {
+                    file: path.display().to_string(),
+                    line: line_num + 1,
+                });
+            }
+
+            // Try to find the next statement/declaration after this line
+            let (start_line, end_line, start_column, end_column) =
+                find_next_construct_span(program, line_num, source_text);
+
             annotations.push(Annotation {
                 id,
                 node_type,
                 location: SourceLocation {
                     file_path: path.to_path_buf(),
-                    start_line: line_num + 1,
-                    end_line: line_num + 1,
+                    start_line,
+                    end_line,
+                    start_column,
+                    end_column,
                 },
                 attributes,
                 requirements,
@@ -44,21 +155,89 @@ pub fn parse_typescript_file(path: &Path) -> Result<Vec<Annotation>, ParserError
         }
     }
 
-    Ok(annotations)
+    // Check for unmatched glassware-begin
+    if !region_stack.is_empty() {
+        let unmatched = &region_stack[0];
+        return Err(ParserError::ParseError {
+            file: path.display().to_string(),
+            message: format!(
+                "Unmatched glassware-begin for id '{}' at line {}",
+                unmatched.id,
+                unmatched.start_line + 1
+            ),
+        });
+    }
+
+    Ok(())
+}
+
+/// Find the span of the construct that follows the given line.
+/// This is a simplified implementation that will be enhanced later.
+fn find_next_construct_span(
+    program: &oxc_ast::ast::Program,
+    comment_line: usize,
+    source_text: &str,
+) -> (usize, usize, Option<usize>, Option<usize>) {
+    // For each statement in the program, check if it's on the line after the comment
+    for stmt in &program.body {
+        let span = stmt.span();
+        let stmt_start_line = get_line_number(source_text, span.start as usize);
+
+        // If this statement starts on or after the line following the comment, use its span
+        if stmt_start_line >= comment_line + 1 {
+            let stmt_end_line = get_line_number(source_text, span.end as usize);
+            let start_column = get_column_number(source_text, span.start as usize);
+            let end_column = get_column_number(source_text, span.end as usize);
+
+            return (
+                stmt_start_line + 1, // Convert to 1-indexed
+                stmt_end_line + 1,   // Convert to 1-indexed
+                Some(start_column),
+                Some(end_column),
+            );
+        }
+    }
+
+    // If no construct found, just use the comment line
+    (comment_line + 1, comment_line + 1, None, None)
+}
+
+/// Get the line number (0-indexed) for a given byte offset in the source text.
+fn get_line_number(source_text: &str, offset: usize) -> usize {
+    source_text[..offset.min(source_text.len())]
+        .chars()
+        .filter(|&c| c == '\n')
+        .count()
+}
+
+/// Get the column number (0-indexed) for a given byte offset in the source text.
+fn get_column_number(source_text: &str, offset: usize) -> usize {
+    let safe_offset = offset.min(source_text.len());
+    let line_start = source_text[..safe_offset]
+        .rfind('\n')
+        .map(|pos| pos + 1)
+        .unwrap_or(0);
+    safe_offset - line_start
 }
 
 /// Parse the attributes from a glassware annotation.
 /// Returns (type, id, requirements, other_attributes)
+///
+/// The format is: key=value, key=value, ...
+/// Attributes are separated by ", " (comma + space).
+/// All attribute values are split by comma into Vec<String> for consistency.
+/// Example: type=implementation, id=abc123, requirements=req1,req2,req3
 fn parse_attributes(
     attrs_str: &str,
-) -> Result<(String, String, Vec<String>, HashMap<String, String>), ParserError> {
+) -> Result<(String, String, Vec<String>, HashMap<String, Vec<String>>), ParserError> {
     let mut node_type = String::new();
     let mut id = String::new();
     let mut requirements = Vec::new();
     let mut attributes = HashMap::new();
 
-    // Split by comma, handling potential whitespace
-    for part in attrs_str.split(',') {
+    // Split by ", " (comma followed by space) to separate attribute pairs
+    // This allows values to contain commas (for lists like requirements)
+    for part in attrs_str.split(", ") {
         let part = part.trim();
         if part.is_empty() {
             continue;
@@ -73,20 +252,22 @@ fn parse_attributes(
                 "type" => node_type = value.to_string(),
                 "id" => id = value.to_string(),
                 "requirements" => {
-                    // Requirements can be a comma-separated list within the value
-                    // But since we're already splitting by comma, we need to handle this differently
-                    // For now, support single requirement or space-separated
+                    // Requirements are comma-separated (without spaces between items)
+                    // Example: requirements=req1,req2,req3
                     requirements = value
-                        .split_whitespace()
-                        .map(|s| s.to_string())
+                        .split(',')
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
                         .collect();
-                    // If no spaces, it's a single requirement
-                    if requirements.is_empty() && !value.is_empty() {
-                        requirements.push(value.to_string());
-                    }
                 }
                 _ => {
-                    attributes.insert(key.to_string(), value.to_string());
+                    // For other attributes, split by comma to create a Vec<String>
+                    let values: Vec<String> = value
+                        .split(',')
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    attributes.insert(key.to_string(), values);
                 }
             }
         }

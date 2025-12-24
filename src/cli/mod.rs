@@ -1,6 +1,6 @@
 pub mod output;
 
-use clap::Parser;
+use clap::{Parser, Subcommand};
 use std::path::Path;
 
 use crate::graph::Graph;
@@ -8,7 +8,27 @@ use crate::project::scan_all_files;
 
 #[derive(Parser, Debug)]
 #[command(name = "glassware")]
-pub struct Cli {}
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Option<Commands>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum Commands {
+    /// Show details of a specific annotation as JSON
+    Show {
+        /// The annotation ID to show
+        id: String,
+    },
+}
+
+/// Run a CLI command.
+pub fn run_command(root: &Path, command: Option<Commands>) -> anyhow::Result<i32> {
+    match command {
+        Some(Commands::Show { id }) => run_show_command(root, &id),
+        None => run_default_command(root),
+    }
+}
 
 /// Run the default command: show requirements and their implementation status.
 pub fn run_default_command(root: &Path) -> anyhow::Result<i32> {
@@ -25,6 +45,22 @@ pub fn run_default_command(root: &Path) -> anyhow::Result<i32> {
     if unimplemented.is_empty() {
         Ok(0)
     } else {
+        Ok(1)
+    }
+}
+
+/// Run the show command: output a specific annotation as JSON.
+pub fn run_show_command(root: &Path, id: &str) -> anyhow::Result<i32> {
+    let annotations = scan_all_files(root)?;
+    let graph = Graph::build(annotations)?;
+
+    // Find the annotation with the given ID
+    if let Some(annotation) = graph.get_annotation(id) {
+        let json = serde_json::to_string_pretty(annotation)?;
+        println!("{}", json);
+        Ok(0)
+    } else {
+        eprintln!("Error: Annotation '{}' not found", id);
         Ok(1)
     }
 }

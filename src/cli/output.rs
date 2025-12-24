@@ -20,10 +20,9 @@ pub fn display_status(
         println!("Unimplemented requirements:");
         for annotation in unimplemented {
             println!(
-                "  - {} ({}:{})",
+                "  - {} ({})",
                 annotation.id,
-                annotation.location.file_path.display(),
-                annotation.location.start_line
+                annotation.location.display()
             );
         }
     } else if !requirements.is_empty() {
@@ -37,10 +36,9 @@ pub fn display_requirements(annotations: &[&Annotation]) {
     println!("Found {} requirements", annotations.len());
     for annotation in annotations {
         println!(
-            "  - {} ({}:{})",
+            "  - {} ({})",
             annotation.id,
-            annotation.location.file_path.display(),
-            annotation.location.start_line
+            annotation.location.display()
         );
     }
 }

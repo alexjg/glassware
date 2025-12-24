@@ -9,4 +9,6 @@ pub enum ParserError {
     IoError(#[from] std::io::Error),
     #[error("Invalid or empty ID at {file}:{line}")]
     InvalidId { file: String, line: usize },
+    #[error("Parse error in {file}: {message}")]
+    ParseError { file: String, message: String },
 }
