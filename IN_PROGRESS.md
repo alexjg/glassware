@@ -342,6 +342,10 @@ The CLI now provides:
 - Implemented `run_show_command` that outputs pretty-printed JSON
 - Added 3 integration tests: `test_show_command_requirement`, `test_show_command_implementation`, `test_show_command_not_found`
 - All 20 tests pass
+- **Updated**: Implemented custom `Serialize` for `Annotation` to match RFC specification:
+  - Outputs `type` instead of `node_type`
+  - Merges `requirements` into `attributes` for JSON output
+  - Keeps internal struct unchanged for easier code maintenance
 
 ---
 

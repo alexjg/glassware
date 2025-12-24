@@ -502,7 +502,7 @@ fn test_show_command_requirement() {
 
     // Verify fields
     assert_eq!(json["id"], "show-req-001");
-    assert_eq!(json["node_type"], "requirement");
+    assert_eq!(json["type"], "requirement");
     assert!(json["location"]["file_path"].as_str().unwrap().contains("design/test.md"));
     assert!(json["location"]["start_line"].is_number());
     assert!(json["location"]["end_line"].is_number());
@@ -527,8 +527,9 @@ fn test_show_command_implementation() {
         .expect("Output should be valid JSON");
 
     assert_eq!(json["id"], "impl-x");
-    assert_eq!(json["node_type"], "implementation");
-    assert_eq!(json["requirements"][0], "req-x");
+    assert_eq!(json["type"], "implementation");
+    // Requirements should be in attributes, not a separate field
+    assert_eq!(json["attributes"]["requirements"][0], "req-x");
     assert!(json["location"]["file_path"].as_str().unwrap().contains("src/impl.ts"));
 }
 
