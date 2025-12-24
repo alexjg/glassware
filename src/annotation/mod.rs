@@ -1,7 +1,9 @@
+mod annotation_id;
 pub mod location;
+pub use annotation_id::AnnotationId;
 
-use std::collections::HashMap;
 use serde::{Serialize, Serializer};
+use std::collections::HashMap;
 
 pub use location::SourceLocation;
 
@@ -9,7 +11,7 @@ pub use location::SourceLocation;
 #[derive(Debug, Clone)]
 pub struct Annotation {
     /// Unique identifier for this annotation (typically a UUID).
-    pub id: String,
+    pub id: AnnotationId,
     /// The type of annotation (e.g., "requirement", "implementation").
     pub node_type: String,
     /// The source location where this annotation was found.
@@ -17,7 +19,7 @@ pub struct Annotation {
     /// Additional attributes (each attribute can have multiple comma-separated values).
     pub attributes: HashMap<String, Vec<String>>,
     /// For implementations: IDs of requirements this implements.
-    pub requirements: Vec<String>,
+    pub requirements: Vec<AnnotationId>,
 }
 
 impl Serialize for Annotation {
@@ -36,7 +38,10 @@ impl Serialize for Annotation {
         // Merge requirements into attributes for serialization
         let mut combined_attributes = self.attributes.clone();
         if !self.requirements.is_empty() {
-            combined_attributes.insert("requirements".to_string(), self.requirements.clone());
+            combined_attributes.insert(
+                "requirements".to_string(),
+                self.requirements.iter().map(|a| a.to_string()).collect(),
+            );
         }
         map.serialize_entry("attributes", &combined_attributes)?;
 

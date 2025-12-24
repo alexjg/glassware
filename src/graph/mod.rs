@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use thiserror::Error;
 
-use crate::annotation::Annotation;
+use crate::annotation::{Annotation, AnnotationId};
 
 #[derive(Error, Debug)]
 pub enum GraphError {
@@ -9,33 +9,36 @@ pub enum GraphError {
         "Duplicate annotation ID: {id} (first at {first_location}, duplicate at {duplicate_location})"
     )]
     DuplicateId {
-        id: String,
+        id: AnnotationId,
         first_location: String,
         duplicate_location: String,
     },
 
     #[error("Implementation {impl_id} references non-existent requirement: {req_id}")]
-    MissingRequirement { impl_id: String, req_id: String },
+    MissingRequirement {
+        impl_id: AnnotationId,
+        req_id: AnnotationId,
+    },
 }
 
 /// A graph of annotations with nodes indexed by ID and edges from implementations to requirements.
 #[derive(Debug)]
 pub struct Graph {
     /// All annotations indexed by their ID.
-    nodes: HashMap<String, Annotation>,
+    nodes: HashMap<AnnotationId, Annotation>,
     /// Edges from implementation IDs to requirement IDs.
     #[expect(dead_code)]
-    edges: HashMap<String, Vec<String>>,
+    edges: HashMap<AnnotationId, Vec<AnnotationId>>,
     /// Set of requirement IDs that have at least one implementation.
-    implemented_requirements: HashSet<String>,
+    implemented_requirements: HashSet<AnnotationId>,
 }
 
 impl Graph {
     /// Build a graph from a list of annotations.
     pub fn build(annotations: Vec<Annotation>) -> Result<Self, GraphError> {
-        let mut nodes: HashMap<String, Annotation> = HashMap::new();
-        let mut edges: HashMap<String, Vec<String>> = HashMap::new();
-        let mut implemented_requirements: HashSet<String> = HashSet::new();
+        let mut nodes: HashMap<AnnotationId, Annotation> = HashMap::new();
+        let mut edges: HashMap<AnnotationId, Vec<AnnotationId>> = HashMap::new();
+        let mut implemented_requirements: HashSet<AnnotationId> = HashSet::new();
 
         // First pass: add all nodes and check for duplicates
         for annotation in annotations {
@@ -52,7 +55,10 @@ impl Graph {
         // Second pass: build edges and track implemented requirements
         for (id, annotation) in &nodes {
             if annotation.node_type == "implementation" && !annotation.requirements.is_empty() {
-                edges.insert(id.clone(), annotation.requirements.clone());
+                edges
+                    .entry(id.clone())
+                    .or_default()
+                    .extend(annotation.requirements.clone());
 
                 for req_id in &annotation.requirements {
                     implemented_requirements.insert(req_id.clone());
@@ -123,7 +129,7 @@ impl Graph {
     }
 
     /// Get a specific annotation by its ID.
-    pub fn get_annotation(&self, id: &str) -> Option<&Annotation> {
+    pub fn get_annotation(&self, id: &AnnotationId) -> Option<&Annotation> {
         self.nodes.get(id)
     }
 }

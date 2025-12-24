@@ -1,12 +1,13 @@
 use std::collections::HashMap;
 use std::path::Path;
+use std::str::FromStr;
 
 use oxc_allocator::Allocator;
 use oxc_parser::Parser;
 use oxc_span::{GetSpan, SourceType};
 use regex::Regex;
 
-use crate::annotation::{Annotation, SourceLocation};
+use crate::annotation::{Annotation, AnnotationId, SourceLocation};
 use crate::parser::ParserError;
 
 /// Parse a TypeScript file for glassware implementation annotations.
@@ -45,9 +46,9 @@ pub fn parse_typescript_file(path: &Path) -> Result<Vec<Annotation>, ParserError
 /// Represents a region that's being tracked for glassware-begin/end matching.
 #[derive(Debug)]
 struct Region {
-    id: String,
+    id: AnnotationId,
     node_type: String,
-    requirements: Vec<String>,
+    requirements: Vec<AnnotationId>,
     attributes: HashMap<String, Vec<String>>,
     start_line: usize,
     start_column: usize,
@@ -61,26 +62,19 @@ fn extract_annotations_from_comments(
     program: &oxc_ast::ast::Program,
     annotations: &mut Vec<Annotation>,
 ) -> Result<(), ParserError> {
-    let single_pattern =
-        Regex::new(r"//\s*glassware\[([^\]]+)\]").expect("Invalid regex pattern");
+    let single_pattern = Regex::new(r"//\s*glassware\[([^\]]+)\]").expect("Invalid regex pattern");
     let begin_pattern =
         Regex::new(r"//\s*glassware-begin\[([^\]]+)\]").expect("Invalid regex pattern");
     let end_pattern = Regex::new(r"//\s*glassware-end\[([^\]]+)\]").expect("Invalid regex pattern");
 
-    let mut open_regions: HashMap<String, Region> = HashMap::new();
+    let mut open_regions: HashMap<AnnotationId, Region> = HashMap::new();
 
     for (line_num, line) in source_text.lines().enumerate() {
         // Check for glassware-begin
         if let Some(captures) = begin_pattern.captures(line) {
             let attrs_str = captures.get(1).unwrap().as_str();
-            let (node_type, id, requirements, attributes) = parse_attributes(attrs_str)?;
-
-            if id.is_empty() {
-                return Err(ParserError::InvalidId {
-                    file: path.display().to_string(),
-                    line: line_num + 1,
-                });
-            }
+            let (node_type, id, requirements, attributes) =
+                parse_attributes(path, line_num, attrs_str)?;
 
             // Check for duplicate ID
             if open_regions.contains_key(&id) {
@@ -97,22 +91,32 @@ fn extract_annotations_from_comments(
             // Get the column where the comment starts
             let start_column = line.find("//").unwrap_or(0);
 
-            open_regions.insert(id.clone(), Region {
-                id,
-                node_type,
-                requirements,
-                attributes,
-                start_line: line_num,
-                start_column,
-            });
+            open_regions.insert(
+                id.clone(),
+                Region {
+                    id,
+                    node_type,
+                    requirements,
+                    attributes,
+                    start_line: line_num,
+                    start_column,
+                },
+            );
         }
         // Check for glassware-end
         else if let Some(captures) = end_pattern.captures(line) {
-            let end_id = captures.get(1).unwrap().as_str();
+            let end_id_str = captures.get(1).unwrap().as_str();
+
+            let end_id =
+                AnnotationId::from_str(end_id_str).map_err(|_| ParserError::InvalidId {
+                    file: path.display().to_string(),
+                    line: line_num + 1,
+                })?;
 
             // Find the matching begin region by ID
-            if let Some(region) = open_regions.remove(end_id) {
-                let end_column = line.find("//").unwrap_or(0) + line[line.find("//").unwrap_or(0)..].len();
+            if let Some(region) = open_regions.remove(&end_id) {
+                let end_column =
+                    line.find("//").unwrap_or(0) + line[line.find("//").unwrap_or(0)..].len();
 
                 annotations.push(Annotation {
                     id: region.id,
@@ -120,7 +124,7 @@ fn extract_annotations_from_comments(
                     location: SourceLocation {
                         file_path: path.to_path_buf(),
                         start_line: region.start_line + 1, // Convert to 1-indexed
-                        end_line: line_num + 1,             // Convert to 1-indexed
+                        end_line: line_num + 1,            // Convert to 1-indexed
                         start_column: region.start_column,
                         end_column: end_column,
                     },
@@ -141,14 +145,8 @@ fn extract_annotations_from_comments(
         // Check for single-line annotation
         else if let Some(captures) = single_pattern.captures(line) {
             let attrs_str = captures.get(1).unwrap().as_str();
-            let (node_type, id, requirements, attributes) = parse_attributes(attrs_str)?;
-
-            if id.is_empty() {
-                return Err(ParserError::InvalidId {
-                    file: path.display().to_string(),
-                    line: line_num + 1,
-                });
-            }
+            let (node_type, id, requirements, attributes) =
+                parse_attributes(path, line_num, attrs_str)?;
 
             // Try to find the next statement/declaration after this line
             let (start_line, end_line, start_column, end_column) =
@@ -247,10 +245,20 @@ fn get_column_number(source_text: &str, offset: usize) -> usize {
 /// All attribute values are split by comma into Vec<String> for consistency.
 /// Example: type=implementation, id=abc123, requirements=req1,req2,req3
 fn parse_attributes(
+    file: &Path,
+    line_num: usize,
     attrs_str: &str,
-) -> Result<(String, String, Vec<String>, HashMap<String, Vec<String>>), ParserError> {
+) -> Result<
+    (
+        String,
+        AnnotationId,
+        Vec<AnnotationId>,
+        HashMap<String, Vec<String>>,
+    ),
+    ParserError,
+> {
     let mut node_type = String::new();
-    let mut id = String::new();
+    let mut id: Option<AnnotationId> = None;
     let mut requirements = Vec::new();
     let mut attributes = HashMap::new();
 
@@ -269,15 +277,26 @@ fn parse_attributes(
 
             match key {
                 "type" => node_type = value.to_string(),
-                "id" => id = value.to_string(),
+                "id" => {
+                    id = Some(AnnotationId::from_str(value).map_err(|_| {
+                        ParserError::InvalidId {
+                            file: file.display().to_string(),
+                            line: line_num,
+                        }
+                    })?);
+                }
                 "requirements" => {
                     // Requirements are comma-separated (without spaces between items)
                     // Example: requirements=req1,req2,req3
                     requirements = value
                         .split(',')
-                        .map(|s| s.trim().to_string())
-                        .filter(|s| !s.is_empty())
-                        .collect();
+                        .map(|s| {
+                            AnnotationId::from_str(s).map_err(|_| ParserError::InvalidId {
+                                file: file.display().to_string(),
+                                line: line_num,
+                            })
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
                 }
                 _ => {
                     // For other attributes, split by comma to create a Vec<String>
@@ -291,6 +310,11 @@ fn parse_attributes(
             }
         }
     }
+
+    let id = id.ok_or_else(|| ParserError::AnnotationWithoutId {
+        file: file.display().to_string(),
+        line: line_num,
+    })?;
 
     Ok((node_type, id, requirements, attributes))
 }

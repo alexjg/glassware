@@ -53,9 +53,16 @@ pub fn run_default_command(root: &Path) -> anyhow::Result<i32> {
 pub fn run_show_command(root: &Path, id: &str) -> anyhow::Result<i32> {
     let annotations = scan_all_files(root)?;
     let graph = Graph::build(annotations)?;
+    let id = match id.parse() {
+        Ok(aid) => aid,
+        Err(_) => {
+            eprintln!("Error: Invalid annotation ID '{}'", id);
+            return Ok(1);
+        }
+    };
 
     // Find the annotation with the given ID
-    if let Some(annotation) = graph.get_annotation(id) {
+    if let Some(annotation) = graph.get_annotation(&id) {
         let json = serde_json::to_string_pretty(annotation)?;
         println!("{}", json);
         Ok(0)
