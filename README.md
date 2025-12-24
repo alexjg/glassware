@@ -2,7 +2,15 @@
 
 > Software you can see through
 
-Glassware is a tool for understanding software projects by linking prose documents describing the requirements and specifications of the software, with the actual code which implementse and tests those requirements.
+Glassware is an experimental tool for understanding software projects by linking prose documents describing the requirements and specifications of the software, with the actual code which implements and tests those requirements.
+
+## Conceptual Overview
+
+Codebases are often difficult to understand because there are a huge number of implicit relationships between different parts of the text which can only really be understood by reference to existing conventions and by reading the text in detail. You may be familiar with the kinds of questions this raises as you're reading through the code. "Where are the tests for this function?", "why do we close and reopen this file here?", "why is this data type called *Reader"?
+
+The hypothesis behind Glassware is that if we make these relationships explicit by allowing us to label chunks of text in one file as having some kind of relationship to text in another file then we can make it much easier to understand source code. In the example below we label part of the project README as "requirements" and another part of the source code as "implementation". Having created these relationships we can do things like query for requirements without implementation, or code without a requirement.
+
+Exactly what the relationships between different pieces of prose in the project are will be different for different projects, the idea of glassware is to make it easy to build a database of these relationships in source code repositories and then query this database.
 
 ## An example
 
@@ -174,14 +182,6 @@ The todo list file is formatted according to this JSON schema:
 
 Running glassware again reports that everything is specified.
 
-## Conceptual Overview
-
-Codebases are often difficult to understand because there are a huge number of implicit relationships between different parts of the text which can only really be understood by reference to existing conventions and by reading the text in detail. You may be familiar with the kinds of questions this raises as you're reading through the code. "Where are the tests for this function?", "why do we close and reopen this file here?", "why is this data type called *Reader"?
-
-The idea behind Glassware is to make these relationships explicit. In the example above this took the form of saying that part of the README is a "requirement" and that some other part of the codebase is the "implementation" of that requirement. Other examples might be saying that some section of (e.g.) DESIGN.md is a
-"specification" and that some part of the codebase is an "implementation" of the specification and some other part is a "test" for the specification.
-
-Exactly what these relationships are will be up to each project, what glassware gives you is a set of tools for building a graph database over your codebase.
 
 
 ## How Glassware works
