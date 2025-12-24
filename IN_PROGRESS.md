@@ -468,18 +468,18 @@ The CLI now provides:
 
 ---
 
-#### Task 8: Add TypeScript Error for Annotation Without Matching Statement ⏳
+#### Task 8: Add TypeScript Error for Annotation Without Matching Statement ✓
 
 **Objective**: Validate that single-line TypeScript annotations are followed by a valid statement.
 
-- [ ] In `find_next_construct_span`, detect when no valid construct follows annotation
-- [ ] Add new error variant to `ParserError`:
+- [x] In `find_next_construct_span`, detect when no valid construct follows annotation
+- [x] Add new error variant to `ParserError`:
   ```rust
-  #[error("Annotation at {location} is not followed by a valid statement")]
-  AnnotationWithoutStatement { location: String }
+  #[error("Annotation at {file}:{line} is not followed by a valid statement")]
+  AnnotationWithoutStatement { file: String, line: usize }
   ```
-- [ ] Throw error when annotation comment is not followed by a statement
-- [ ] Add integration test for this error case:
+- [x] Throw error when annotation comment is not followed by a statement
+- [x] Add integration test for this error case:
   ```typescript
   // glassware[implementation id=impl-1 requirements=req-1]
   // Just another comment, no actual code
@@ -488,6 +488,10 @@ The CLI now provides:
 **Notes**:
 - This improves validation and helps catch annotation mistakes
 - Should provide clear error message with location
+- Updated `find_next_construct_span` to return `Result` instead of default value
+- Added `AnnotationWithoutStatement` error variant to ParserError enum
+- Added integration test `test_typescript_annotation_without_statement`
+- All 21 tests pass
 
 ---
 
@@ -508,25 +512,32 @@ The CLI now provides:
 
 ---
 
-#### Task 10: Fix Region Stack to Require ID in End Tag ⏳
+#### Task 10: Fix Region Stack to Require ID in End Tag ✓
 
 **Objective**: Update glassware-end syntax to require the annotation ID, enabling overlapping regions.
 
-- [ ] Update regex pattern for glassware-end to capture ID:
+- [x] Update regex pattern for glassware-end to capture ID:
   - From: `// glassware-end`
   - To: `// glassware-end[id]` where id is the annotation ID from the begin tag
-- [ ] Update region matching algorithm:
+- [x] Update region matching algorithm:
   - When encountering glassware-end[id], find matching begin with that ID
   - Remove from stack when matched
   - Error if ID doesn't match any open region
-- [ ] Update error messages for unmatched regions
-- [ ] Update all existing multi-line region tests to use new syntax
+- [x] Update error messages for unmatched regions
+- [x] Update all existing multi-line region tests to use new syntax
 - [ ] Add tests for overlapping regions (from Task 6)
 
 **Notes**:
 - This enables overlapping (non-nested) regions to be unambiguous
 - Breaking change from Phase 3 implementation
 - All test files need to be updated to include ID in end tags
+- Updated regex pattern to: `//\s*glassware-end\[([^\]]+)\]`
+- Changed from stack.pop() to finding by ID using `iter().rposition()`
+- Updated 3 integration tests to include IDs in glassware-end tags
+- Updated error message to show the specific ID that wasn't found
+- All 21 tests pass
+- **Refactored**: Changed from `Vec<Region>` to `HashMap<String, Region>` for more efficient O(1) ID lookup
+- Added validation to detect duplicate glassware-begin IDs in the same file
 
 ---
 

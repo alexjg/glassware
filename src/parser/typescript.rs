@@ -65,9 +65,9 @@ fn extract_annotations_from_comments(
         Regex::new(r"//\s*glassware\[([^\]]+)\]").expect("Invalid regex pattern");
     let begin_pattern =
         Regex::new(r"//\s*glassware-begin\[([^\]]+)\]").expect("Invalid regex pattern");
-    let end_pattern = Regex::new(r"//\s*glassware-end").expect("Invalid regex pattern");
+    let end_pattern = Regex::new(r"//\s*glassware-end\[([^\]]+)\]").expect("Invalid regex pattern");
 
-    let mut region_stack: Vec<Region> = Vec::new();
+    let mut open_regions: HashMap<String, Region> = HashMap::new();
 
     for (line_num, line) in source_text.lines().enumerate() {
         // Check for glassware-begin
@@ -82,10 +82,22 @@ fn extract_annotations_from_comments(
                 });
             }
 
+            // Check for duplicate ID
+            if open_regions.contains_key(&id) {
+                return Err(ParserError::ParseError {
+                    file: path.display().to_string(),
+                    message: format!(
+                        "Duplicate glassware-begin with id '{}' at line {}",
+                        id,
+                        line_num + 1
+                    ),
+                });
+            }
+
             // Get the column where the comment starts
             let start_column = line.find("//").unwrap_or(0);
 
-            region_stack.push(Region {
+            open_regions.insert(id.clone(), Region {
                 id,
                 node_type,
                 requirements,
@@ -95,9 +107,11 @@ fn extract_annotations_from_comments(
             });
         }
         // Check for glassware-end
-        else if end_pattern.is_match(line) {
-            if let Some(region) = region_stack.pop() {
-                // Found matching end for this region
+        else if let Some(captures) = end_pattern.captures(line) {
+            let end_id = captures.get(1).unwrap().as_str();
+
+            // Find the matching begin region by ID
+            if let Some(region) = open_regions.remove(end_id) {
                 let end_column = line.find("//").unwrap_or(0) + line[line.find("//").unwrap_or(0)..].len();
 
                 annotations.push(Annotation {
@@ -117,7 +131,8 @@ fn extract_annotations_from_comments(
                 return Err(ParserError::ParseError {
                     file: path.display().to_string(),
                     message: format!(
-                        "Unmatched glassware-end at line {}",
+                        "glassware-end[{}] at line {} has no matching glassware-begin",
+                        end_id,
                         line_num + 1
                     ),
                 });
@@ -137,7 +152,7 @@ fn extract_annotations_from_comments(
 
             // Try to find the next statement/declaration after this line
             let (start_line, end_line, start_column, end_column) =
-                find_next_construct_span(program, line_num, source_text);
+                find_next_construct_span(program, line_num, source_text, path)?;
 
             annotations.push(Annotation {
                 id,
@@ -156,8 +171,8 @@ fn extract_annotations_from_comments(
     }
 
     // Check for unmatched glassware-begin
-    if !region_stack.is_empty() {
-        let unmatched = &region_stack[0];
+    if !open_regions.is_empty() {
+        let unmatched = open_regions.values().next().unwrap();
         return Err(ParserError::ParseError {
             file: path.display().to_string(),
             message: format!(
@@ -172,12 +187,13 @@ fn extract_annotations_from_comments(
 }
 
 /// Find the span of the construct that follows the given line.
-/// This is a simplified implementation that will be enhanced later.
+/// Returns an error if no valid statement follows the annotation.
 fn find_next_construct_span(
     program: &oxc_ast::ast::Program,
     comment_line: usize,
     source_text: &str,
-) -> (usize, usize, Option<usize>, Option<usize>) {
+    file_path: &Path,
+) -> Result<(usize, usize, Option<usize>, Option<usize>), ParserError> {
     // For each statement in the program, check if it's on the line after the comment
     for stmt in &program.body {
         let span = stmt.span();
@@ -189,17 +205,20 @@ fn find_next_construct_span(
             let start_column = get_column_number(source_text, span.start as usize);
             let end_column = get_column_number(source_text, span.end as usize);
 
-            return (
+            return Ok((
                 stmt_start_line + 1, // Convert to 1-indexed
                 stmt_end_line + 1,   // Convert to 1-indexed
                 Some(start_column),
                 Some(end_column),
-            );
+            ));
         }
     }
 
-    // If no construct found, just use the comment line
-    (comment_line + 1, comment_line + 1, None, None)
+    // If no construct found, return an error
+    Err(ParserError::AnnotationWithoutStatement {
+        file: file_path.display().to_string(),
+        line: comment_line + 1,
+    })
 }
 
 /// Get the line number (0-indexed) for a given byte offset in the source text.

@@ -429,7 +429,7 @@ fn test_typescript_multi_line_region() {
                 doSomethingElse();
             }
             console.log("done");
-            // glassware-end
+            // glassware-end[impl-region]
         "#)
         .run_glassware()
         .assert_success()
@@ -448,13 +448,13 @@ fn test_typescript_multiple_regions() {
             function first() {
                 return 1;
             }
-            // glassware-end
+            // glassware-end[impl-1]
 
             // glassware-begin[type=implementation, id=impl-2, requirements=req-2]
             function second() {
                 return 2;
             }
-            // glassware-end
+            // glassware-end[impl-2]
         "#)
         .run_glassware()
         .assert_success()
@@ -479,11 +479,11 @@ fn test_typescript_unmatched_end() {
     TestProject::new()
         .with_typescript("src/bad.ts", r#"
             function something() {}
-            // glassware-end
+            // glassware-end[nonexistent-id]
         "#)
         .run_glassware()
         .assert_failure()
-        .assert_stderr_contains("Unmatched glassware-end");
+        .assert_stderr_contains("no matching glassware-begin");
 }
 
 #[test]
@@ -542,4 +542,16 @@ fn test_show_command_not_found() {
         .run_glassware_with_args(&["show", "does-not-exist"])
         .assert_failure()
         .assert_stderr_contains("not found");
+}
+
+#[test]
+fn test_typescript_annotation_without_statement() {
+    TestProject::new()
+        .with_typescript("src/bad.ts", r#"
+            function validFunction() {}
+            // glassware[type=implementation, id=impl-orphan, requirements=req-1]
+        "#)
+        .run_glassware()
+        .assert_failure()
+        .assert_stderr_contains("not followed by a valid statement");
 }

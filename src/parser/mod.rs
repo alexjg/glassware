@@ -11,4 +11,6 @@ pub enum ParserError {
     InvalidId { file: String, line: usize },
     #[error("Parse error in {file}: {message}")]
     ParseError { file: String, message: String },
+    #[error("Annotation at {file}:{line} is not followed by a valid statement")]
+    AnnotationWithoutStatement { file: String, line: usize },
 }
