@@ -5,7 +5,9 @@ use crate::annotation::Annotation;
 
 #[derive(Error, Debug)]
 pub enum GraphError {
-    #[error("Duplicate annotation ID: {id} (first at {first_location}, duplicate at {duplicate_location})")]
+    #[error(
+        "Duplicate annotation ID: {id} (first at {first_location}, duplicate at {duplicate_location})"
+    )]
     DuplicateId {
         id: String,
         first_location: String,
@@ -22,6 +24,7 @@ pub struct Graph {
     /// All annotations indexed by their ID.
     nodes: HashMap<String, Annotation>,
     /// Edges from implementation IDs to requirement IDs.
+    #[expect(dead_code)]
     edges: HashMap<String, Vec<String>>,
     /// Set of requirement IDs that have at least one implementation.
     implemented_requirements: HashSet<String>,
@@ -111,6 +114,7 @@ impl Graph {
     }
 
     /// Get requirements that have at least one implementation.
+    #[expect(dead_code)]
     pub fn implemented_requirements(&self) -> Vec<&Annotation> {
         self.nodes
             .values()
@@ -121,6 +125,7 @@ impl Graph {
     }
 
     /// Get the total number of nodes in the graph.
+    #[expect(dead_code)]
     pub fn node_count(&self) -> usize {
         self.nodes.len()
     }

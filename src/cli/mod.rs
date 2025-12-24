@@ -8,7 +8,6 @@ use crate::project::scan_all_files;
 
 #[derive(Parser, Debug)]
 #[command(name = "glassware")]
-#[command(about = "Link prose documents to their implementations in source code")]
 pub struct Cli {}
 
 /// Run the default command: show requirements and their implementation status.

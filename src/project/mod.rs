@@ -5,21 +5,6 @@ use crate::annotation::Annotation;
 use crate::parser::markdown::parse_markdown_file;
 use crate::parser::typescript::parse_typescript_file;
 
-#[derive(Error, Debug)]
-pub enum ProjectError {
-    #[error("Could not find .git directory. Are you inside a git repository?")]
-    GitDirNotFound,
-
-    #[error("Failed to get current directory: {0}")]
-    CurrentDirError(#[from] std::io::Error),
-
-    #[error("Failed to scan files: {0}")]
-    GlobError(#[from] glob::GlobError),
-
-    #[error("Invalid glob pattern: {0}")]
-    PatternError(#[from] glob::PatternError),
-}
-
 /// Find the project root by searching for a .git directory.
 ///
 /// Starts from the current directory and walks up the directory tree
@@ -87,6 +72,21 @@ pub fn scan_typescript_files(root: &Path) -> anyhow::Result<Vec<Annotation>> {
     }
 
     Ok(annotations)
+}
+
+#[derive(Error, Debug)]
+pub enum ProjectError {
+    #[error("Could not find .git directory. Are you inside a git repository?")]
+    GitDirNotFound,
+
+    #[error("Failed to get current directory: {0}")]
+    CurrentDirError(#[from] std::io::Error),
+
+    #[error("Failed to scan files: {0}")]
+    GlobError(#[from] glob::GlobError),
+
+    #[error("Invalid glob pattern: {0}")]
+    PatternError(#[from] glob::PatternError),
 }
 
 /// Scan all project files (markdown and TypeScript) for annotations.
