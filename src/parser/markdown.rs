@@ -274,12 +274,12 @@ fn find_glassware_tag_in_children(
                 }
 
                 // Use the enclosing block's position for the annotation
-                let (start_line, end_line) = if let Some(pos) = block_position {
-                    (pos.start.line, pos.end.line)
+                let (start_line, end_line, start_column, end_column) = if let Some(pos) = block_position {
+                    (pos.start.line, pos.end.line, pos.start.column - 1, pos.end.column - 1)
                 } else {
                     // Fallback to text node position
                     let text_pos = text_node.position.as_ref().unwrap();
-                    (text_pos.start.line, text_pos.start.line)
+                    (text_pos.start.line, text_pos.start.line, text_pos.start.column - 1, text_pos.end.column - 1)
                 };
 
                 return Ok(Some(Annotation {
@@ -289,8 +289,8 @@ fn find_glassware_tag_in_children(
                         file_path: path.to_path_buf(),
                         start_line,
                         end_line,
-                        start_column: block_position.as_ref().map(|p| p.start.column - 1),
-                        end_column: block_position.as_ref().map(|p| p.end.column - 1),
+                        start_column,
+                        end_column,
                     },
                     attributes,
                     requirements: Vec::new(),
@@ -305,12 +305,12 @@ fn find_glassware_tag_in_children(
                 let (node_type, id, attributes) = parse_glassware_tag(tag)?;
 
                 // Use the enclosing block's position for the annotation
-                let (start_line, end_line) = if let Some(pos) = block_position {
-                    (pos.start.line, pos.end.line)
+                let (start_line, end_line, start_column, end_column) = if let Some(pos) = block_position {
+                    (pos.start.line, pos.end.line, pos.start.column - 1, pos.end.column - 1)
                 } else {
                     // Fallback to HTML node position
                     let html_pos = html.position.as_ref().unwrap();
-                    (html_pos.start.line, html_pos.start.line)
+                    (html_pos.start.line, html_pos.start.line, html_pos.start.column - 1, html_pos.end.column - 1)
                 };
 
                 return Ok(Some(Annotation {
@@ -320,8 +320,8 @@ fn find_glassware_tag_in_children(
                         file_path: path.to_path_buf(),
                         start_line,
                         end_line,
-                        start_column: block_position.as_ref().map(|p| p.start.column - 1),
-                        end_column: block_position.as_ref().map(|p| p.end.column - 1),
+                        start_column,
+                        end_column,
                     },
                     attributes,
                     requirements: Vec::new(),

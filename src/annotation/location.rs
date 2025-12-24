@@ -10,10 +10,10 @@ pub struct SourceLocation {
     pub start_line: usize,
     /// The ending line number (1-indexed).
     pub end_line: usize,
-    /// The starting column number (0-indexed), if available.
-    pub start_column: Option<usize>,
-    /// The ending column number (0-indexed), if available.
-    pub end_column: Option<usize>,
+    /// The starting column number (0-indexed).
+    pub start_column: usize,
+    /// The ending column number (0-indexed).
+    pub end_column: usize,
 }
 
 impl SourceLocation {

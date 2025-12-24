@@ -121,8 +121,8 @@ fn extract_annotations_from_comments(
                         file_path: path.to_path_buf(),
                         start_line: region.start_line + 1, // Convert to 1-indexed
                         end_line: line_num + 1,             // Convert to 1-indexed
-                        start_column: Some(region.start_column),
-                        end_column: Some(end_column),
+                        start_column: region.start_column,
+                        end_column: end_column,
                     },
                     attributes: region.attributes,
                     requirements: region.requirements,
@@ -193,7 +193,7 @@ fn find_next_construct_span(
     comment_line: usize,
     source_text: &str,
     file_path: &Path,
-) -> Result<(usize, usize, Option<usize>, Option<usize>), ParserError> {
+) -> Result<(usize, usize, usize, usize), ParserError> {
     // For each statement in the program, check if it's on the line after the comment
     for stmt in &program.body {
         let span = stmt.span();
@@ -208,8 +208,8 @@ fn find_next_construct_span(
             return Ok((
                 stmt_start_line + 1, // Convert to 1-indexed
                 stmt_end_line + 1,   // Convert to 1-indexed
-                Some(start_column),
-                Some(end_column),
+                start_column,
+                end_column,
             ));
         }
     }
