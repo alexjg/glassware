@@ -186,42 +186,7 @@ Rather than implementing in horizontal layers (all models, then all parsers, the
 
 ---
 
-### Phase 4: Comprehensive Validation and Error Handling
-
-**Goal**: Add all validation rules and user-friendly error messages.
-
-**Delivers**: Robust error handling with clear, actionable messages.
-
-**Tasks**:
-1. Define comprehensive error types:
-   - `ProjectError` with variants
-   - `ParserError` with file path and line number context
-   - `GraphError` with detailed validation failures
-
-2. Add validation in graph builder:
-   - Duplicate ID detection
-   - Missing reference detection
-   - Malformed UUID detection
-
-3. Enhance error messages:
-   - Show file path, line number, and column where possible
-   - Suggest fixes where applicable
-   - Format errors for CLI output
-
-4. Add error recovery where sensible:
-   - Continue scanning files even if one fails (collect all errors)
-   - Report all validation errors, not just first one
-
-5. Write integration tests for error cases:
-   - Test each validation error type
-   - Verify error messages are helpful
-   - Test that errors prevent command completion
-
-**Test Coverage**: All error paths and validation rules.
-
----
-
-### Phase 5: Diff Command - Basic Structure
+### Phase 4: Diff Command - Basic Structure
 
 **Goal**: Implement the `glassware diff` command that shows changes to requirements between commits.
 
@@ -255,7 +220,7 @@ Rather than implementing in horizontal layers (all models, then all parsers, the
 
 ---
 
-### Phase 6: Diff Command - Code Change Mapping
+### Phase 5: Diff Command - Code Change Mapping
 
 **Goal**: Extend diff to show which code changes relate to which requirements.
 
@@ -292,9 +257,8 @@ Each phase builds on the previous one, and each phase ends with integration test
 1. **Phase 1**: Get basic requirement listing working → Test it
 2. **Phase 2**: Add implementation tracking → Test linking
 3. **Phase 3**: Improve parsing accuracy → Test all annotation types
-4. **Phase 4**: Add robust error handling → Test all error cases
-5. **Phase 5**: Add basic diff functionality → Test requirement diffing
-6. **Phase 6**: Complete diff with code mapping → Test full diff workflow
+5. **Phase 4**: Add basic diff functionality → Test requirement diffing
+6. **Phase 5**: Complete diff with code mapping → Test full diff workflow
 
 After each phase, we have a working CLI that can be tested and used, even if it doesn't have all features yet.
 
