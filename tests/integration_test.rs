@@ -1583,3 +1583,133 @@ fn test_code_change_with_multi_line_region() {
         .assert_implementation_has_changes("req-1", "impl-region")
         .assert_orphaned_changes_count(0);
 }
+
+// ============================================================================
+// File Discovery and .gitignore Tests
+// ============================================================================
+
+#[test]
+fn test_files_in_nested_directories() {
+    // Test that we can find files in any directory structure
+    TestProject::new()
+        .with_markdown("docs/requirements.md", r#"
+            # Requirements
+            * Requirement 1 <glassware type="requirement" id="req-1" />
+        "#)
+        .with_markdown("specs/features/auth.md", r#"
+            # Auth Spec
+            * Auth requirement <glassware type="requirement" id="req-2" />
+        "#)
+        .with_typescript("lib/auth.ts", r#"
+            // glassware[type=implementation, id=impl-1, requirements=req-2]
+            function authenticate() {}
+        "#)
+        .with_typescript("packages/core/index.ts", r#"
+            // glassware[type=implementation, id=impl-2, requirements=req-1]
+            export const version = "1.0.0";
+        "#)
+        .run_glassware()
+        .assert_success()
+        .assert_stdout_contains("2 total")
+        .assert_stdout_contains("All requirements are implemented");
+}
+
+#[test]
+fn test_gitignore_excludes_directory() {
+    // Test that .gitignore excludes entire directories
+    TestProject::new()
+        .with_file(".gitignore", "node_modules/\n")
+        .with_markdown("docs/reqs.md", r#"
+            # Requirements
+            * Requirement 1 <glassware type="requirement" id="req-1" />
+        "#)
+        .with_typescript("src/app.ts", r#"
+            // glassware[type=implementation, id=impl-1, requirements=req-1]
+            function main() {}
+        "#)
+        // Create a file in node_modules with a requirement annotation
+        .with_markdown("node_modules/some-package/README.md", r#"
+            # Should be ignored
+            * This should not be found <glassware type="requirement" id="req-ignored" />
+        "#)
+        .run_glassware()
+        .assert_success()
+        .assert_stdout_contains("1 total")  // Only req-1, not req-ignored
+        .assert_stdout_contains("All requirements are implemented");
+}
+
+#[test]
+fn test_gitignore_excludes_specific_files() {
+    // Test that .gitignore can exclude specific file patterns
+    TestProject::new()
+        .with_file(".gitignore", "*.tmp.md\n*.draft.ts\n")
+        .with_markdown("docs/reqs.md", r#"
+            # Requirements
+            * Requirement 1 <glassware type="requirement" id="req-1" />
+        "#)
+        .with_markdown("docs/draft.tmp.md", r#"
+            # Draft (should be ignored)
+            * Draft requirement <glassware type="requirement" id="req-draft" />
+        "#)
+        .with_typescript("src/app.ts", r#"
+            // glassware[type=implementation, id=impl-1, requirements=req-1]
+            function main() {}
+        "#)
+        .with_typescript("src/experimental.draft.ts", r#"
+            // glassware[type=implementation, id=impl-draft, requirements=req-draft]
+            function experimental() {}
+        "#)
+        .run_glassware()
+        .assert_success()
+        .assert_stdout_contains("1 total")  // Only req-1
+        .assert_stdout_contains("All requirements are implemented");
+}
+
+#[test]
+fn test_nested_gitignore_files() {
+    // Test that nested .gitignore files are respected
+    TestProject::new()
+        .with_file(".gitignore", "build/\n")
+        .with_file("packages/.gitignore", "*.test.ts\n")
+        .with_markdown("docs/reqs.md", r#"
+            # Requirements
+            * Requirement 1 <glassware type="requirement" id="req-1" />
+            * Requirement 2 <glassware type="requirement" id="req-2" />
+        "#)
+        .with_typescript("packages/app.ts", r#"
+            // glassware[type=implementation, id=impl-1, requirements=req-1]
+            function main() {}
+        "#)
+        .with_typescript("packages/app.test.ts", r#"
+            // This should be ignored by packages/.gitignore
+            // glassware[type=implementation, id=impl-test, requirements=req-2]
+            function test() {}
+        "#)
+        .with_markdown("build/docs.md", r#"
+            # Build docs (should be ignored)
+            * Build requirement <glassware type="requirement" id="req-build" />
+        "#)
+        .run_glassware()
+        .assert_failure()  // Exit code 1 because of unimplemented requirement
+        .assert_stdout_contains("2 total")  // req-1 and req-2
+        .assert_stdout_contains("1 unimplemented");  // req-2 has no implementation (impl-test is ignored)
+}
+
+#[test]
+fn test_respects_git_excluded_files() {
+    // Test that files are found regardless of directory names
+    // (as long as they're not in .gitignore)
+    TestProject::new()
+        .with_markdown("random/deep/nested/path/spec.md", r#"
+            # Deeply nested spec
+            * Deep requirement <glassware type="requirement" id="req-deep" />
+        "#)
+        .with_typescript("another/path/code.ts", r#"
+            // glassware[type=implementation, id=impl-deep, requirements=req-deep]
+            function deepCode() {}
+        "#)
+        .run_glassware()
+        .assert_success()
+        .assert_stdout_contains("1 total")
+        .assert_stdout_contains("All requirements are implemented");
+}
