@@ -41,6 +41,40 @@ pub struct OrphanedChange {
     pub hunks: Vec<DiffHunk>,
 }
 
+/// Check if a hunk overlaps with any requirement annotations.
+///
+/// Requirement changes are already tracked separately in the requirement diff,
+/// so we exclude them from code change tracking to avoid duplication.
+fn overlaps_with_requirements(
+    graph: &Graph,
+    file_path: &PathBuf,
+    hunk: &DiffHunk,
+) -> bool {
+    for req_ann in graph.requirements() {
+        let req_path = &req_ann.location.file_path;
+
+        // Check if file paths match
+        if req_path == file_path || req_path.ends_with(file_path) || file_path.ends_with(req_path) {
+            // Get the line range to check
+            let (check_start, check_end) = if hunk.lines.is_empty() {
+                (hunk.new_start, hunk.new_start + hunk.new_count.saturating_sub(1))
+            } else if let Some((changed_start, changed_end)) = hunk.changed_line_range() {
+                (changed_start, changed_end)
+            } else {
+                continue;
+            };
+
+            let req_start = req_ann.location.start_line;
+            let req_end = req_ann.location.end_line;
+
+            if check_start <= req_end && check_end >= req_start {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Map code changes to requirements.
 ///
 /// For each hunk, finds implementations that overlap the changed line range,
@@ -57,6 +91,12 @@ pub fn map_changes_to_requirements(
         let mut file_orphaned_hunks = Vec::new();
 
         for hunk in file_diff.hunks {
+            // Skip hunks that overlap with requirement annotations, since requirement
+            // changes are already tracked separately in the requirement diff
+            if overlaps_with_requirements(graph, &file_diff.new_path, &hunk) {
+                continue;
+            }
+
             // Find implementations that overlap this hunk
             let overlapping_impls = find_overlapping_implementations(graph, &file_diff.new_path, &hunk);
 
@@ -135,13 +175,24 @@ fn find_overlapping_implementations<'a>(
 
         // Simple path comparison - could be made more sophisticated
         if impl_path == file_path || impl_path.ends_with(file_path) || file_path.ends_with(impl_path) {
-            // Check if line ranges overlap
-            let hunk_start = hunk.new_start;
-            let hunk_end = hunk.new_start + hunk.new_count;
+            // Get the line range to check for overlap
+            // If the hunk has actual diff lines, use only the changed lines (not context)
+            // Otherwise (e.g., in tests or pure deletions), use the full hunk range
+            let (check_start, check_end) = if hunk.lines.is_empty() {
+                // No diff lines (e.g., test hunk) - use full hunk range
+                (hunk.new_start, hunk.new_start + hunk.new_count.saturating_sub(1))
+            } else if let Some((changed_start, changed_end)) = hunk.changed_line_range() {
+                // Has diff lines with changes - use only changed lines
+                (changed_start, changed_end)
+            } else {
+                // Has diff lines but no additions (only deletions/context) - skip
+                continue;
+            };
+
             let impl_start = impl_ann.location.start_line;
             let impl_end = impl_ann.location.end_line;
 
-            if hunk_start <= impl_end && hunk_end >= impl_start {
+            if check_start <= impl_end && check_end >= impl_start {
                 overlapping.push(impl_ann);
             }
         }
@@ -153,7 +204,7 @@ fn find_overlapping_implementations<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::annotation::{NodeType, SourceLocation};
+    use crate::annotation::SourceLocation;
     use std::collections::HashMap;
 
     fn make_implementation(
@@ -164,6 +215,9 @@ mod tests {
         requirements: Vec<&str>,
     ) -> Annotation {
         let mut attributes = HashMap::new();
+        let req_ids: Vec<AnnotationId> = requirements.iter()
+            .map(|s| s.parse().unwrap())
+            .collect();
         attributes.insert(
             "requirements".to_string(),
             requirements.into_iter().map(|s| s.to_string()).collect(),
@@ -180,7 +234,7 @@ mod tests {
                 end_column: 0,
             },
             attributes,
-            requirements: Vec::new(),
+            requirements: req_ids,
         }
     }
 

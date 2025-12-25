@@ -1430,6 +1430,7 @@ fn test_mixed_requirement_and_code_changes() {
                 return result;
             }
         "#)
+        .commit("Add new requirement and update code")
         .diff_json("HEAD~1")
         .assert_new_count(1)
         .assert_has_new_requirement("req-2")

@@ -173,38 +173,72 @@ All tasks completed. The `glassware` CLI now has:
 - Change mapping: simple overlap, no overlap, multiple implementations, multiple requirements (4 tests)
 - All 17 unit tests passing
 
----
-
-## Current Phase: Phase 5 (In Progress)
+### Phase 5 Complete ✓
 
 **Goal**: Extend the diff command to show which code changes relate to which requirements.
 
 **Delivers**: Enhanced diff command that maps code changes to requirements, showing which requirements are affected by code modifications.
 
-**Status**: Core implementation complete with 6/8 integration tests passing. Investigating test failures.
+All tasks completed. The `glassware diff` command now includes:
+- **Unified Diff Parsing**: Extracts and parses git diff output into structured hunks with line ranges
+- **Code Change Mapping**: Maps diff hunks to implementation annotations using line overlap algorithm
+- **Changed Line Range Detection**: Only counts actual changed lines (additions), not context lines
+- **Requirement Annotation Filtering**: Excludes hunks overlapping requirement annotations (already tracked separately)
+- **Orphaned Change Tracking**: Identifies code changes not linked to any requirement
+- **Enhanced Text Output**: Displays requirements with code changes, showing affected implementations and hunk statistics
+- **Complete JSON Output**: Extended JSON format includes full code change mapping per RFC Appendix C
+- **All 8 Integration Tests Passing**
 
-**Completed:**
-- ✓ Git diff parsing (get_unified_diff and parse_unified_diff)
-- ✓ Change mapping algorithm (map_changes_to_requirements)
-- ✓ Line overlap detection
-- ✓ Requirement tracing from implementations
-- ✓ Orphaned change tracking
-- ✓ JSON output format
-- ✓ Text output format
-- ✓ Bug fix: Use impl_ann.requirements instead of attributes.get("requirements")
+**Key Technical Achievements:**
+- `get_unified_diff()` and `parse_unified_diff()` parse git's unified diff format
+- Multi-file diff parsing correctly saves hunks before file transitions
+- `changed_line_range()` method distinguishes changed lines from context lines
+- Line overlap algorithm: `changed_start <= impl.end_line && changed_end >= impl.start_line`
+- `overlaps_with_requirements()` filters hunks at annotation level (not file type)
+- Avoids duplicate tracking: requirement changes tracked separately, not as code changes
+- HashMap-based requirement grouping for O(1) lookups
+- JSON serialization types for hunks, implementation changes, requirement changes, and orphaned changes
 
-**Tests Passing (6/8):**
-- ✓ test_code_change_one_requirement
-- ✓ test_code_change_with_multi_line_region
-- ✓ test_orphaned_code_changes
-- ✓ test_mixed_requirement_and_code_changes
-- ✓ test_multiple_implementations_one_requirement
-- ✓ test_one_implementation_multiple_requirements
+**Implementation Details:**
+- `src/git/diff_parser.rs`: Parse unified diff format into `FileDiff` and `DiffHunk` structures
+  - `changed_line_range()` method returns only lines with '+' prefix (actual changes)
+  - Fixed bug: Save current hunk before saving file in multi-file diffs
+- `src/graph/change_mapping.rs`: Map hunks to implementations and trace to requirements
+  - `overlaps_with_requirements()` checks if hunk overlaps with requirement annotations
+  - Updated overlap check to use `changed_line_range()` instead of full hunk range
+  - Works at annotation level, not file type level
+- `src/graph/diff.rs`: JSON serialization types and conversion functions
+- `src/cli/diff.rs`: Integrated change mapping into both text and JSON output
 
-**Tests Failing (2/8):**
-- ✗ test_code_change_multiple_requirements - Expected 2 requirements but got 1
-- ✗ test_code_change_outside_implementation - Expected 0 requirements but got 1
+**Test Coverage:**
+- Diff parser unit tests: simple diff, multiple hunks, multiple files, empty diff, hunk with context (5 tests)
+- Change mapping unit tests: simple overlap, no overlap, multiple implementations, multiple requirements (4 tests)
+- Integration tests: All 8 code change mapping tests passing (100% pass rate)
+  - test_code_change_one_requirement
+  - test_code_change_multiple_requirements
+  - test_code_change_outside_implementation
+  - test_code_change_with_multi_line_region
+  - test_mixed_requirement_and_code_changes
+  - test_multiple_implementations_one_requirement
+  - test_one_implementation_multiple_requirements
+  - test_orphaned_code_changes
 
-**Next Steps:**
-- Debug test failures
-- Complete Phase 5 integration tests
+**Bug Fixes Applied:**
+1. Multi-file diff parsing: Save current hunk before transitioning to next file
+2. Context line false positives: Use only changed lines for overlap detection
+3. Requirement annotation filtering: Skip hunks that overlap with requirement annotations (already tracked in requirement diff)
+4. Test helper bug: Populate `requirements` field in unit test annotations
+5. Test setup: Add missing commit in test_mixed_requirement_and_code_changes
+
+---
+
+## Next Phase
+
+All planned phases (1-5) are now complete! The `glassware` CLI has full functionality for:
+- Finding and parsing requirement and implementation annotations
+- Building and validating dependency graphs
+- Tracking precise code locations with AST-based parsing
+- Diffing requirements between commits
+- Mapping code changes to requirements
+
+The MVP is complete and ready for use.

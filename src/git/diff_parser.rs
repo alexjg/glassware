@@ -41,6 +41,36 @@ pub struct DiffHunk {
     pub lines: Vec<String>,
 }
 
+impl DiffHunk {
+    /// Get the range of lines in the new file that were actually changed (added or modified).
+    /// Returns (start_line, end_line) or None if there are no changes.
+    pub fn changed_line_range(&self) -> Option<(usize, usize)> {
+        let mut current_line = self.new_start;
+        let mut min_changed: Option<usize> = None;
+        let mut max_changed: Option<usize> = None;
+
+        for line in &self.lines {
+            if line.starts_with('+') {
+                // This line was added
+                min_changed = Some(min_changed.unwrap_or(current_line).min(current_line));
+                max_changed = Some(max_changed.unwrap_or(current_line).max(current_line));
+                current_line += 1;
+            } else if line.starts_with(' ') {
+                // Context line (unchanged)
+                current_line += 1;
+            } else if line.starts_with('-') {
+                // Line was removed (doesn't increment current_line since it's not in the new file)
+            }
+        }
+
+        if let (Some(min), Some(max)) = (min_changed, max_changed) {
+            Some((min, max))
+        } else {
+            None
+        }
+    }
+}
+
 /// Parse unified diff output into structured file diffs.
 ///
 /// Parses the output of `git diff` into a list of file diffs with hunks.
@@ -52,6 +82,11 @@ pub fn parse_unified_diff(diff_output: &str) -> Result<Vec<FileDiff>, ParseError
 
     for line in diff_output.lines() {
         if line.starts_with("diff --git") {
+            // Save current hunk if any before saving the file
+            if let Some(hunk) = current_hunk.take() {
+                current_hunks.push(hunk);
+            }
+
             // Save previous file if any
             if let Some((old_path, new_path)) = current_file.take() {
                 file_diffs.push(FileDiff {
@@ -62,7 +97,6 @@ pub fn parse_unified_diff(diff_output: &str) -> Result<Vec<FileDiff>, ParseError
             }
             // Reset for new file
             current_file = None;
-            current_hunk = None;
         } else if line.starts_with("--- ") {
             // Old file path
             let path = parse_file_path(line, "---")?;
