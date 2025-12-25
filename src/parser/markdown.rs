@@ -7,7 +7,7 @@ use markdown::unist::Position;
 use markdown::{to_mdast, ParseOptions};
 use regex::Regex;
 
-use crate::annotation::{Annotation, AnnotationId, SourceLocation};
+use crate::annotation::{Annotation, AnnotationId, NodeType, SourceLocation};
 use crate::parser::ParserError;
 
 /// Parse a markdown file for glassware requirement annotations.
@@ -234,10 +234,10 @@ fn parse_glassware_tag(
     file: &Path,
     line_num: usize,
     tag: &str,
-) -> Result<(String, AnnotationId, HashMap<String, Vec<String>>), ParserError> {
+) -> Result<(NodeType, AnnotationId, HashMap<String, Vec<String>>), ParserError> {
     let attr_pattern = Regex::new(r#"(\w+)="([^"]*)""#).expect("Invalid regex pattern");
 
-    let mut node_type = String::new();
+    let mut node_type: Option<NodeType> = None;
     let mut id: Option<AnnotationId> = None;
     let mut attributes = HashMap::new();
 
@@ -246,7 +246,16 @@ fn parse_glassware_tag(
         let value = captures.get(2).unwrap().as_str();
 
         match key {
-            "type" => node_type = value.to_string(),
+            "type" => {
+                node_type =
+                    Some(
+                        NodeType::from_str(value).map_err(|_| ParserError::InvalidType {
+                            type_name: value.to_string(),
+                            file: file.display().to_string(),
+                            line: line_num,
+                        })?,
+                    )
+            }
             "id" => {
                 id = Some(
                     AnnotationId::from_str(value).map_err(|_| ParserError::InvalidId {
@@ -268,6 +277,11 @@ fn parse_glassware_tag(
     }
 
     let id = id.ok_or_else(|| ParserError::AnnotationWithoutId {
+        file: file.display().to_string(),
+        line: line_num,
+    })?;
+
+    let node_type = node_type.ok_or_else(|| ParserError::MissingType {
         file: file.display().to_string(),
         line: line_num,
     })?;
@@ -317,7 +331,7 @@ fn find_glassware_tag_in_children(
 
                 return Ok(Some(Annotation {
                     id,
-                    node_type: node_type.to_string(),
+                    node_type,
                     location: SourceLocation {
                         file_path: path.to_path_buf(),
                         start_line,
@@ -360,7 +374,7 @@ fn find_glassware_tag_in_children(
 
                 return Ok(Some(Annotation {
                     id,
-                    node_type: node_type.to_string(),
+                    node_type,
                     location: SourceLocation {
                         file_path: path.to_path_buf(),
                         start_line,

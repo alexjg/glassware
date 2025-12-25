@@ -15,4 +15,13 @@ pub enum ParserError {
     AnnotationWithoutStatement { file: String, line: usize },
     #[error("Annotation without an ID at {file}:{line}")]
     AnnotationWithoutId { file: String, line: usize },
+    #[error("Invalid type: {type_name} at {file}:{line}")]
+    InvalidType {
+        type_name: String,
+        file: String,
+        line: usize,
+    },
+
+    #[error("missing type at {file}:{line}")]
+    MissingType { file: String, line: usize },
 }

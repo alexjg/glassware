@@ -7,7 +7,7 @@ use oxc_parser::Parser;
 use oxc_span::{GetSpan, SourceType};
 use regex::Regex;
 
-use crate::annotation::{Annotation, AnnotationId, SourceLocation};
+use crate::annotation::{Annotation, AnnotationId, NodeType, SourceLocation};
 use crate::parser::ParserError;
 
 /// Parse a TypeScript file for glassware implementation annotations.
@@ -47,7 +47,7 @@ pub fn parse_typescript_file(path: &Path) -> Result<Vec<Annotation>, ParserError
 #[derive(Debug)]
 struct Region {
     id: AnnotationId,
-    node_type: String,
+    node_type: NodeType,
     requirements: Vec<AnnotationId>,
     attributes: HashMap<String, Vec<String>>,
     start_line: usize,
@@ -250,14 +250,14 @@ fn parse_attributes(
     attrs_str: &str,
 ) -> Result<
     (
-        String,
+        NodeType,
         AnnotationId,
         Vec<AnnotationId>,
         HashMap<String, Vec<String>>,
     ),
     ParserError,
 > {
-    let mut node_type = String::new();
+    let mut node_type: Option<NodeType> = None;
     let mut id: Option<AnnotationId> = None;
     let mut requirements = Vec::new();
     let mut attributes = HashMap::new();
@@ -276,7 +276,15 @@ fn parse_attributes(
             let value = value.trim();
 
             match key {
-                "type" => node_type = value.to_string(),
+                "type" => {
+                    node_type = NodeType::from_str(value)
+                        .map_err(|_| ParserError::InvalidType {
+                            type_name: value.to_string(),
+                            file: file.display().to_string(),
+                            line: line_num,
+                        })
+                        .map(Some)?
+                }
                 "id" => {
                     id = Some(AnnotationId::from_str(value).map_err(|_| {
                         ParserError::InvalidId {
@@ -312,6 +320,11 @@ fn parse_attributes(
     }
 
     let id = id.ok_or_else(|| ParserError::AnnotationWithoutId {
+        file: file.display().to_string(),
+        line: line_num,
+    })?;
+
+    let node_type = node_type.ok_or_else(|| ParserError::MissingType {
         file: file.display().to_string(),
         line: line_num,
     })?;

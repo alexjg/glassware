@@ -1,6 +1,8 @@
 mod annotation_id;
-pub mod location;
 pub use annotation_id::AnnotationId;
+pub mod location;
+mod node_type;
+pub use node_type::NodeType;
 
 use serde::{Serialize, Serializer};
 use std::collections::HashMap;
@@ -13,7 +15,7 @@ pub struct Annotation {
     /// Unique identifier for this annotation (typically a UUID).
     pub id: AnnotationId,
     /// The type of annotation (e.g., "requirement", "implementation").
-    pub node_type: String,
+    pub node_type: NodeType,
     /// The source location where this annotation was found.
     pub location: SourceLocation,
     /// Additional attributes (each attribute can have multiple comma-separated values).

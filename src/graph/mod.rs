@@ -54,7 +54,9 @@ impl Graph {
 
         // Second pass: build edges and track implemented requirements
         for (id, annotation) in &nodes {
-            if annotation.node_type == "implementation" && !annotation.requirements.is_empty() {
+            if annotation.node_type.as_str() == "implementation"
+                && !annotation.requirements.is_empty()
+            {
                 edges
                     .entry(id.clone())
                     .or_default()
@@ -89,7 +91,7 @@ impl Graph {
     pub fn requirements(&self) -> Vec<&Annotation> {
         self.nodes
             .values()
-            .filter(|a| a.node_type == "requirement")
+            .filter(|a| a.node_type.as_str() == "requirement")
             .collect()
     }
 
@@ -97,7 +99,7 @@ impl Graph {
     pub fn implementations(&self) -> Vec<&Annotation> {
         self.nodes
             .values()
-            .filter(|a| a.node_type == "implementation")
+            .filter(|a| a.node_type.as_str() == "implementation")
             .collect()
     }
 
@@ -106,7 +108,8 @@ impl Graph {
         self.nodes
             .values()
             .filter(|a| {
-                a.node_type == "requirement" && !self.implemented_requirements.contains(&a.id)
+                a.node_type.as_str() == "requirement"
+                    && !self.implemented_requirements.contains(&a.id)
             })
             .collect()
     }
@@ -117,7 +120,8 @@ impl Graph {
         self.nodes
             .values()
             .filter(|a| {
-                a.node_type == "requirement" && self.implemented_requirements.contains(&a.id)
+                a.node_type.as_str() == "requirement"
+                    && self.implemented_requirements.contains(&a.id)
             })
             .collect()
     }
