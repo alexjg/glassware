@@ -1,11 +1,17 @@
 pub mod diff;
 pub mod output;
 
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use std::path::Path;
 
 use crate::graph::Graph;
 use crate::project::scan_all_files;
+
+#[derive(Debug, Clone, ValueEnum)]
+pub enum OutputFormat {
+    Text,
+    Json,
+}
 
 #[derive(Parser, Debug)]
 #[command(name = "glassware")]
@@ -25,6 +31,10 @@ pub enum Commands {
     Diff {
         /// The commit, branch, or tag to compare against (e.g., HEAD~1, main, abc123)
         commitish: String,
+
+        /// Output format (default: text)
+        #[arg(long, value_enum, default_value = "text")]
+        format: OutputFormat,
     },
 }
 
@@ -32,7 +42,7 @@ pub enum Commands {
 pub fn run_command(root: &Path, command: Option<Commands>) -> anyhow::Result<i32> {
     match command {
         Some(Commands::Show { id }) => run_show_command(root, &id),
-        Some(Commands::Diff { commitish }) => diff::run_diff_command(root, &commitish),
+        Some(Commands::Diff { commitish, format }) => diff::run_diff_command(root, &commitish, format),
         None => run_default_command(root),
     }
 }

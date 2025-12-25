@@ -122,6 +122,20 @@ mod test_harness {
             }
         }
 
+        /// Run `glassware diff <commitish> --format=json` and parse the JSON output
+        pub fn diff_json(self, commitish: &str) -> DiffJson {
+            let output = self.run_glassware_with_args(&["diff", commitish, "--format=json"])
+                .assert_success();
+
+            let json: serde_json::Value = serde_json::from_str(&output.stdout)
+                .expect("Failed to parse JSON from diff command");
+
+            DiffJson {
+                _output: output,
+                json,
+            }
+        }
+
         /// Get the project path (useful for advanced scenarios)
         pub fn path(&self) -> &Path {
             &self.path
@@ -249,6 +263,142 @@ mod test_harness {
                 "Expected file_path to contain '{}', got '{}'",
                 expected,
                 file_path
+            );
+            self
+        }
+    }
+
+    /// Wrapper for diff JSON with helper methods
+    pub struct DiffJson {
+        _output: TestOutput,
+        json: serde_json::Value,
+    }
+
+    impl DiffJson {
+        /// Assert that there are no changes
+        pub fn assert_no_changes(self) -> Self {
+            assert_eq!(
+                self.json["summary"]["new_count"].as_u64().unwrap(),
+                0,
+                "Expected no new requirements"
+            );
+            assert_eq!(
+                self.json["summary"]["deleted_count"].as_u64().unwrap(),
+                0,
+                "Expected no deleted requirements"
+            );
+            assert_eq!(
+                self.json["summary"]["changed_count"].as_u64().unwrap(),
+                0,
+                "Expected no changed requirements"
+            );
+            self
+        }
+
+        /// Assert the number of new requirements
+        pub fn assert_new_count(self, expected: usize) -> Self {
+            let actual = self.json["new_requirements"].as_array().unwrap().len();
+            assert_eq!(
+                actual,
+                expected,
+                "Expected {} new requirements, got {}",
+                expected,
+                actual
+            );
+            assert_eq!(
+                self.json["summary"]["new_count"].as_u64().unwrap() as usize,
+                expected,
+                "Summary new_count doesn't match"
+            );
+            self
+        }
+
+        /// Assert the number of deleted requirements
+        pub fn assert_deleted_count(self, expected: usize) -> Self {
+            let actual = self.json["deleted_requirements"].as_array().unwrap().len();
+            assert_eq!(
+                actual,
+                expected,
+                "Expected {} deleted requirements, got {}",
+                expected,
+                actual
+            );
+            assert_eq!(
+                self.json["summary"]["deleted_count"].as_u64().unwrap() as usize,
+                expected,
+                "Summary deleted_count doesn't match"
+            );
+            self
+        }
+
+        /// Assert the number of changed requirements
+        pub fn assert_changed_count(self, expected: usize) -> Self {
+            let actual = self.json["changed_requirements"].as_array().unwrap().len();
+            assert_eq!(
+                actual,
+                expected,
+                "Expected {} changed requirements, got {}",
+                expected,
+                actual
+            );
+            assert_eq!(
+                self.json["summary"]["changed_count"].as_u64().unwrap() as usize,
+                expected,
+                "Summary changed_count doesn't match"
+            );
+            self
+        }
+
+        /// Assert the number of unchanged requirements
+        pub fn assert_unchanged_count(self, expected: usize) -> Self {
+            let actual = self.json["unchanged_requirements"].as_array().unwrap().len();
+            assert_eq!(
+                actual,
+                expected,
+                "Expected {} unchanged requirements, got {}",
+                expected,
+                actual
+            );
+            assert_eq!(
+                self.json["summary"]["unchanged_count"].as_u64().unwrap() as usize,
+                expected,
+                "Summary unchanged_count doesn't match"
+            );
+            self
+        }
+
+        /// Assert that a specific requirement ID is in the new requirements
+        pub fn assert_has_new_requirement(self, id: &str) -> Self {
+            let new_reqs = self.json["new_requirements"].as_array().unwrap();
+            assert!(
+                new_reqs.iter().any(|r| r["id"].as_str() == Some(id)),
+                "Expected new requirements to contain '{}', got {:?}",
+                id,
+                new_reqs.iter().map(|r| r["id"].as_str()).collect::<Vec<_>>()
+            );
+            self
+        }
+
+        /// Assert that a specific requirement ID is in the deleted requirements
+        pub fn assert_has_deleted_requirement(self, id: &str) -> Self {
+            let deleted_reqs = self.json["deleted_requirements"].as_array().unwrap();
+            assert!(
+                deleted_reqs.iter().any(|r| r["id"].as_str() == Some(id)),
+                "Expected deleted requirements to contain '{}', got {:?}",
+                id,
+                deleted_reqs.iter().map(|r| r["id"].as_str()).collect::<Vec<_>>()
+            );
+            self
+        }
+
+        /// Assert that a specific requirement ID is in the changed requirements
+        pub fn assert_has_changed_requirement(self, id: &str) -> Self {
+            let changed_reqs = self.json["changed_requirements"].as_array().unwrap();
+            assert!(
+                changed_reqs.iter().any(|r| r["old"]["id"].as_str() == Some(id)),
+                "Expected changed requirements to contain '{}', got {:?}",
+                id,
+                changed_reqs.iter().map(|r| r["old"]["id"].as_str()).collect::<Vec<_>>()
             );
             self
         }
@@ -900,14 +1050,14 @@ fn test_diff_no_changes() {
             * Second requirement <glassware type="requirement" id="req-2" />
         "#)
         .commit("Initial commit")
-        .run_glassware_with_args(&["diff", "HEAD"])
-        .assert_success()
-        .assert_stdout_contains("No changes to requirements");
+        .diff_json("HEAD")
+        .assert_no_changes()
+        .assert_unchanged_count(2);
 }
 
 #[test]
 fn test_diff_new_requirement() {
-    let project = TestProject::new()
+    TestProject::new()
         .with_markdown("design/reqs.md", r#"
             # Requirements
 
@@ -920,18 +1070,18 @@ fn test_diff_new_requirement() {
             * First requirement <glassware type="requirement" id="req-1" />
             * Second requirement <glassware type="requirement" id="req-2" />
         "#)
-        .commit("Add req-2");
-
-    project
-        .run_glassware_with_args(&["diff", "HEAD~1"])
-        .assert_failure() // Exit code 1 when there are changes
-        .assert_stdout_contains("New Requirements (1)")
-        .assert_stdout_contains("req-2");
+        .commit("Add req-2")
+        .diff_json("HEAD~1")
+        .assert_new_count(1)
+        .assert_has_new_requirement("req-2")
+        .assert_deleted_count(0)
+        .assert_changed_count(0)
+        .assert_unchanged_count(1);
 }
 
 #[test]
 fn test_diff_deleted_requirement() {
-    let project = TestProject::new()
+    TestProject::new()
         .with_markdown("design/reqs.md", r#"
             # Requirements
 
@@ -944,18 +1094,18 @@ fn test_diff_deleted_requirement() {
 
             * First requirement <glassware type="requirement" id="req-1" />
         "#)
-        .commit("Delete req-2");
-
-    project
-        .run_glassware_with_args(&["diff", "HEAD~1"])
-        .assert_failure() // Exit code 1 when there are changes
-        .assert_stdout_contains("Deleted Requirements (1)")
-        .assert_stdout_contains("req-2");
+        .commit("Delete req-2")
+        .diff_json("HEAD~1")
+        .assert_new_count(0)
+        .assert_deleted_count(1)
+        .assert_has_deleted_requirement("req-2")
+        .assert_changed_count(0)
+        .assert_unchanged_count(1);
 }
 
 #[test]
 fn test_diff_changed_requirement() {
-    let project = TestProject::new()
+    TestProject::new()
         .with_markdown("design/reqs.md", r#"
             # Requirements
 
@@ -969,13 +1119,13 @@ fn test_diff_changed_requirement() {
 
             * First requirement <glassware type="requirement" id="req-1" />
         "#)
-        .commit("Change req-1 location");
-
-    project
-        .run_glassware_with_args(&["diff", "HEAD~1"])
-        .assert_failure() // Exit code 1 when there are changes
-        .assert_stdout_contains("Changed Requirements (1)")
-        .assert_stdout_contains("req-1");
+        .commit("Change req-1 location")
+        .diff_json("HEAD~1")
+        .assert_new_count(0)
+        .assert_deleted_count(0)
+        .assert_changed_count(1)
+        .assert_has_changed_requirement("req-1")
+        .assert_unchanged_count(0);
 }
 
 #[test]
@@ -994,7 +1144,7 @@ fn test_diff_with_invalid_commitish() {
 
 #[test]
 fn test_diff_summary() {
-    let project = TestProject::new()
+    TestProject::new()
         .with_markdown("design/reqs.md", r#"
             # Requirements
 
@@ -1012,14 +1162,14 @@ fn test_diff_summary() {
             * Third requirement <glassware type="requirement" id="req-3" />
             * Fourth requirement <glassware type="requirement" id="req-4" />
         "#)
-        .commit("Multiple changes");
-
-    project
-        .run_glassware_with_args(&["diff", "HEAD~1"])
-        .assert_failure() // Exit code 1 when there are changes
-        .assert_stdout_contains("Summary:")
-        .assert_stdout_contains("1 new") // req-4
-        .assert_stdout_contains("1 deleted") // req-2
-        .assert_stdout_contains("2 changed") // req-1 and req-3 (both line changed)
-        .assert_stdout_contains("0 unchanged"); // none
+        .commit("Multiple changes")
+        .diff_json("HEAD~1")
+        .assert_new_count(1)
+        .assert_has_new_requirement("req-4")
+        .assert_deleted_count(1)
+        .assert_has_deleted_requirement("req-2")
+        .assert_changed_count(2)  // req-1 and req-3 both moved
+        .assert_has_changed_requirement("req-1")
+        .assert_has_changed_requirement("req-3")
+        .assert_unchanged_count(0);
 }

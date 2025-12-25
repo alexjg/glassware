@@ -1,5 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
+use serde::Serialize;
+
 use crate::annotation::{Annotation, AnnotationId};
 use crate::graph::Graph;
 
@@ -31,6 +33,65 @@ impl GraphDiff {
             + self.changed_requirements.len()
             + self.unchanged_requirements.len()
     }
+
+    /// Convert to a JSON-serializable format
+    pub fn to_json(&self, from: &str, to: &str) -> DiffJson {
+        DiffJson {
+            comparing: ComparingJson {
+                from: from.to_string(),
+                to: to.to_string(),
+            },
+            new_requirements: self.new_requirements.clone(),
+            deleted_requirements: self.deleted_requirements.clone(),
+            changed_requirements: self.changed_requirements.iter().map(|(old, new)| {
+                ChangedRequirementJson {
+                    old: old.clone(),
+                    new: new.clone(),
+                }
+            }).collect(),
+            unchanged_requirements: self.unchanged_requirements.clone(),
+            summary: SummaryJson {
+                new_count: self.new_requirements.len(),
+                deleted_count: self.deleted_requirements.len(),
+                changed_count: self.changed_requirements.len(),
+                unchanged_count: self.unchanged_requirements.len(),
+            },
+        }
+    }
+}
+
+/// JSON-serializable representation of comparing metadata
+#[derive(Debug, Serialize)]
+pub(crate) struct ComparingJson {
+    pub from: String,
+    pub to: String,
+}
+
+/// JSON-serializable representation of a changed requirement
+#[derive(Debug, Serialize)]
+pub(crate) struct ChangedRequirementJson {
+    pub old: Annotation,
+    pub new: Annotation,
+}
+
+/// JSON-serializable representation of diff summary
+#[derive(Debug, Serialize)]
+pub(crate) struct SummaryJson {
+    pub new_count: usize,
+    pub deleted_count: usize,
+    pub changed_count: usize,
+    pub unchanged_count: usize,
+}
+
+/// JSON-serializable representation of the entire diff
+#[derive(Debug, Serialize)]
+pub(crate) struct DiffJson {
+    pub comparing: ComparingJson,
+    pub new_requirements: Vec<Annotation>,
+    pub deleted_requirements: Vec<Annotation>,
+    pub changed_requirements: Vec<ChangedRequirementJson>,
+    pub unchanged_requirements: Vec<Annotation>,
+    pub summary: SummaryJson,
 }
 
 /// Compute the differences between two graphs.

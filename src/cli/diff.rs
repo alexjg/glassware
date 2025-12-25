@@ -1,10 +1,11 @@
 use std::path::Path;
 
+use crate::cli::OutputFormat;
 use crate::git;
 use crate::graph::{diff::compute_diff, Graph};
 use crate::project::scan_all_files;
 
-pub fn run_diff_command(root: &Path, commitish: &str) -> anyhow::Result<i32> {
+pub fn run_diff_command(root: &Path, commitish: &str, format: OutputFormat) -> anyhow::Result<i32> {
     // Build the current graph
     let current_annotations = scan_all_files(root)?;
     let current_graph = Graph::build(current_annotations)?;
@@ -20,14 +21,28 @@ pub fn run_diff_command(root: &Path, commitish: &str) -> anyhow::Result<i32> {
     // Compute the diff
     let diff = compute_diff(&old_graph, &current_graph, old_root, root);
 
-    // Display the diff
-    display_diff(&diff, commitish);
+    // Output based on format
+    match format {
+        OutputFormat::Text => {
+            // Display the diff in human-readable format
+            display_diff(&diff, commitish);
 
-    // Return exit code 1 if there are changes, 0 otherwise
-    if diff.has_changes() {
-        Ok(1)
-    } else {
-        Ok(0)
+            // Return exit code 1 if there are changes, 0 otherwise
+            if diff.has_changes() {
+                Ok(1)
+            } else {
+                Ok(0)
+            }
+        }
+        OutputFormat::Json => {
+            // Output JSON format
+            let json = diff.to_json(commitish, "working tree");
+            let json_str = serde_json::to_string_pretty(&json)?;
+            println!("{}", json_str);
+
+            // Always return 0 for JSON output (only errors return 1)
+            Ok(0)
+        }
     }
 }
 
