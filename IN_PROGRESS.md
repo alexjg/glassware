@@ -143,7 +143,219 @@ All tasks completed. The `glassware` CLI now has:
 
 ## Current Phase
 
-**Status**: All phases from IMPLEMENTATION_PLAN.md are complete. The MVP is fully functional.
+### Phase 5: Code Change Mapping
 
-Ready for Phase 5 (code change mapping) or other enhancements as specified in IMPLEMENTATION_PLAN.md.
+**Goal**: Extend the diff command to show which code changes relate to which requirements.
+
+**Delivers**: Enhanced diff command that maps code changes to requirements, showing which requirements are affected by code modifications.
+
+---
+
+#### Task 1: Implement Git Diff Parsing
+
+**Objective**: Add functionality to get and parse unified diff output from git.
+
+- [ ] Add `get_unified_diff(commitish: &str, project_root: &Path) -> Result<String, GitError>` to `src/git/mod.rs`
+  - Run `git diff <commitish> --unified=3` to get diff output
+  - Return the raw unified diff as a string
+  - Handle errors (invalid commitish, git command failure)
+- [ ] Create `src/git/diff_parser.rs` module for parsing unified diff format
+- [ ] Define types to represent diff information:
+  ```rust
+  pub struct FileDiff {
+      pub old_path: PathBuf,
+      pub new_path: PathBuf,
+      pub hunks: Vec<DiffHunk>,
+  }
+
+  pub struct DiffHunk {
+      pub old_start: usize,
+      pub old_count: usize,
+      pub new_start: usize,
+      pub new_count: usize,
+      pub lines: Vec<String>,  // The actual diff lines for context
+  }
+  ```
+- [ ] Implement `parse_unified_diff(diff_output: &str) -> Result<Vec<FileDiff>, ParseError>`
+  - Parse file headers: `diff --git a/... b/...` and `+++ b/...`, `--- a/...`
+  - Parse hunk headers: `@@ -old_start,old_count +new_start,new_count @@`
+  - Extract line ranges for each hunk
+  - Capture hunk content (lines starting with ` `, `+`, `-`)
+- [ ] Write unit tests for diff parsing:
+  - Test simple single-file diff
+  - Test multi-file diff
+  - Test multiple hunks in one file
+  - Test edge cases (new files, deleted files, empty hunks)
+
+**Notes**:
+- Unified diff format is well-documented: https://www.gnu.org/software/diffutils/manual/html_node/Detailed-Unified.html
+- File paths in diff output are relative to repository root
+- Hunk line numbers are 1-indexed
+- `old_count` or `new_count` might be 0 for pure additions/deletions
+- We can ignore the actual diff content initially and just focus on line ranges
+
+---
+
+#### Task 2: Implement Change-to-Implementation Mapping
+
+**Objective**: Match diff hunks to implementation annotations based on line overlap.
+
+- [ ] Create `src/graph/change_mapping.rs` module
+- [ ] Define types for mapping results:
+  ```rust
+  pub struct ChangeMapping {
+      pub requirement_changes: HashMap<AnnotationId, RequirementChanges>,
+      pub orphaned_changes: Vec<OrphanedChange>,
+  }
+
+  pub struct RequirementChanges {
+      pub requirement: Annotation,
+      pub implementations: Vec<ImplementationChange>,
+  }
+
+  pub struct ImplementationChange {
+      pub implementation: Annotation,
+      pub hunks: Vec<DiffHunk>,
+  }
+
+  pub struct OrphanedChange {
+      pub file_path: PathBuf,
+      pub hunk: DiffHunk,
+  }
+  ```
+- [ ] Implement `map_changes_to_requirements(graph: &Graph, file_diffs: Vec<FileDiff>) -> ChangeMapping`
+  - For each hunk, find implementations that overlap the changed line range
+  - Use implementation's `location.start_line` and `location.end_line` to check overlap
+  - Trace implementations to their requirements via the `requirements` attribute
+  - Group hunks by requirement ID
+  - Track hunks that don't overlap any implementation as "orphaned"
+- [ ] Handle edge cases:
+  - Multiple implementations affected by one hunk
+  - One implementation affecting multiple requirements
+  - Changes to files with no implementations
+  - Overlapping implementation regions
+- [ ] Write unit tests for change mapping:
+  - Test simple case: one hunk overlaps one implementation
+  - Test hunk overlapping multiple implementations
+  - Test implementation with multiple requirements
+  - Test orphaned changes (no implementation found)
+  - Test boundary conditions (hunk ends at implementation start, etc.)
+
+**Notes**:
+- Line overlap check: `hunk.new_start <= impl.end_line && hunk.new_start + hunk.new_count >= impl.start_line`
+- Use the new graph (current working tree) for implementation locations
+- Orphaned changes are still valuable - they show code changes not linked to requirements
+- Consider showing orphaned changes separately in output
+
+---
+
+#### Task 3: Enhance Diff Command Output
+
+**Objective**: Update diff command to show code changes grouped by requirement.
+
+- [ ] Update `src/cli/diff.rs` to integrate change mapping
+- [ ] Modify `run_diff_command()` to:
+  - Get unified diff from git
+  - Parse diff into hunks
+  - Map changes to requirements
+  - Display both requirement changes AND code changes
+- [ ] Implement text output format for change mapping:
+  - Show requirements that have code changes
+  - Under each requirement, show affected implementations
+  - Under each implementation, show the relevant hunks
+  - Show orphaned changes in a separate section
+- [ ] Implement JSON output format for change mapping:
+  - Extend `DiffJson` to include change mapping information
+  - Add fields for requirement_changes and orphaned_changes
+  - Ensure all data is serializable
+- [ ] Consider output formatting options:
+  - Should we show full diff content or just summaries?
+  - Color coding for additions/deletions
+  - Indentation to show hierarchy (requirement → implementation → hunk)
+
+**Notes**:
+- Text output example structure:
+  ```
+  Requirements with Code Changes:
+
+  req-1: User Authentication
+    impl-a at src/auth.ts:10-25
+      @@ -10,5 +10,7 @@ (2 lines changed)
+
+  Orphaned Changes (not linked to requirements):
+    src/utils.ts:50-55
+      @@ -50,3 +50,3 @@ (1 line changed)
+  ```
+- Keep the existing requirement-only diff output
+- Add the code change mapping as an additional section
+- JSON format should be comprehensive for programmatic use
+
+---
+
+#### Task 4: Update RFC Documentation
+
+**Objective**: Document the enhanced diff command behavior.
+
+- [ ] Update `rfcs/0001-mvp.md` to document code change mapping
+- [ ] Add specification for how code changes are grouped by requirement
+- [ ] Document the text output format
+- [ ] Document the JSON output format extensions
+- [ ] Add examples showing typical output
+
+**Notes**:
+- This is a significant enhancement to the diff command
+- Should document the orphaned changes feature
+- Explain the line overlap algorithm for transparency
+
+---
+
+#### Task 5: Write Integration Tests for Change Mapping
+
+**Objective**: Comprehensive test coverage for code change mapping.
+
+- [ ] Extend test helpers in `tests/integration_test.rs`:
+  - Add method to modify file content and create commits
+  - Add assertions for change mapping JSON output
+- [ ] Test code changes affecting one requirement:
+  - Create requirement and linked implementation
+  - Modify the implementation code
+  - Verify diff shows code change mapped to requirement
+- [ ] Test code changes affecting multiple requirements:
+  - Create multiple requirements with implementations in same file
+  - Make changes affecting both
+  - Verify both requirements shown in output
+- [ ] Test orphaned code changes:
+  - Make changes to code without glassware annotations
+  - Verify shown in orphaned changes section
+- [ ] Test mixed changes:
+  - Combination of requirement changes + code changes
+  - New requirements + modified implementations
+  - Verify all changes captured correctly
+- [ ] Test edge cases:
+  - Changes to file with no annotations
+  - Changes outside any implementation region
+  - Implementation spanning multiple hunks
+  - Hunk overlapping multiple implementations
+
+**Notes**:
+- Use the fluent test API established in Phase 4
+- JSON output makes precise assertions easier
+- Test both text and JSON output formats
+- Verify the mapping is accurate, not just present
+
+---
+
+### Phase 5 Completion Checklist
+
+Once all tasks above are marked complete:
+- [ ] Git diff parsing works correctly
+- [ ] Unified diff format parsed into file diffs and hunks
+- [ ] Hunks correctly mapped to implementations
+- [ ] Implementations traced to requirements
+- [ ] Text output shows changes grouped by requirement
+- [ ] JSON output includes change mapping data
+- [ ] Orphaned changes properly identified and displayed
+- [ ] RFC documentation updated
+- [ ] Integration tests verify end-to-end functionality
+- [ ] All tests pass (unit + integration)
 
