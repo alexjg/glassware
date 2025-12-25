@@ -67,40 +67,33 @@ pub fn map_changes_to_requirements(
                 // Process each overlapping implementation
                 for impl_ann in overlapping_impls {
                     // Get the requirements this implementation satisfies
-                    let req_ids = impl_ann
-                        .attributes
-                        .get("requirements")
-                        .map(|v| v.as_slice())
-                        .unwrap_or(&[]);
+                    let req_ids = &impl_ann.requirements;
 
-                    for req_id_str in req_ids {
-                        // Parse the requirement ID
-                        if let Ok(req_id) = req_id_str.parse::<AnnotationId>() {
-                            // Get the requirement annotation
-                            if let Some(req_ann) = graph.get_annotation(&req_id) {
-                                // Add this hunk to the requirement's changes
-                                let req_changes = requirement_map.entry(req_id.clone()).or_insert_with(|| {
-                                    RequirementChanges {
-                                        requirement: req_ann.clone(),
-                                        implementations: Vec::new(),
-                                    }
-                                });
-
-                                // Find or create the implementation entry
-                                if let Some(impl_change) = req_changes
-                                    .implementations
-                                    .iter_mut()
-                                    .find(|ic| ic.implementation.id == impl_ann.id)
-                                {
-                                    // Add hunk to existing implementation
-                                    impl_change.hunks.push(hunk.clone());
-                                } else {
-                                    // Create new implementation entry
-                                    req_changes.implementations.push(ImplementationChange {
-                                        implementation: impl_ann.clone(),
-                                        hunks: vec![hunk.clone()],
-                                    });
+                    for req_id in req_ids {
+                        // Get the requirement annotation
+                        if let Some(req_ann) = graph.get_annotation(req_id) {
+                            // Add this hunk to the requirement's changes
+                            let req_changes = requirement_map.entry(req_id.clone()).or_insert_with(|| {
+                                RequirementChanges {
+                                    requirement: req_ann.clone(),
+                                    implementations: Vec::new(),
                                 }
+                            });
+
+                            // Find or create the implementation entry
+                            if let Some(impl_change) = req_changes
+                                .implementations
+                                .iter_mut()
+                                .find(|ic| ic.implementation.id == impl_ann.id)
+                            {
+                                // Add hunk to existing implementation
+                                impl_change.hunks.push(hunk.clone());
+                            } else {
+                                // Create new implementation entry
+                                req_changes.implementations.push(ImplementationChange {
+                                    implementation: impl_ann.clone(),
+                                    hunks: vec![hunk.clone()],
+                                });
                             }
                         }
                     }

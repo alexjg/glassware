@@ -3,7 +3,11 @@ use std::path::Path;
 use crate::cli::OutputFormat;
 use crate::git;
 use crate::git::diff_parser::parse_unified_diff;
-use crate::graph::{change_mapping::map_changes_to_requirements, diff::compute_diff, Graph};
+use crate::graph::{
+    change_mapping::map_changes_to_requirements,
+    diff::{change_mapping_to_json, compute_diff},
+    Graph,
+};
 use crate::project::scan_all_files;
 
 pub fn run_diff_command(root: &Path, commitish: &str, format: OutputFormat) -> anyhow::Result<i32> {
@@ -41,8 +45,10 @@ pub fn run_diff_command(root: &Path, commitish: &str, format: OutputFormat) -> a
             }
         }
         OutputFormat::Json => {
-            // Output JSON format
-            let json = diff.to_json(commitish, "working tree");
+            // Output JSON format with code changes
+            let mut json = diff.to_json(commitish, "working tree");
+            json.code_changes = Some(change_mapping_to_json(&change_mapping));
+
             let json_str = serde_json::to_string_pretty(&json)?;
             println!("{}", json_str);
 

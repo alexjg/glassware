@@ -3,6 +3,8 @@ use std::collections::{HashMap, HashSet};
 use serde::Serialize;
 
 use crate::annotation::{Annotation, AnnotationId};
+use crate::git::diff_parser::DiffHunk;
+use crate::graph::change_mapping::ChangeMapping;
 use crate::graph::Graph;
 
 /// Represents the differences between two graphs of requirements.
@@ -56,6 +58,7 @@ impl GraphDiff {
                 changed_count: self.changed_requirements.len(),
                 unchanged_count: self.unchanged_requirements.len(),
             },
+            code_changes: None,
         }
     }
 }
@@ -83,6 +86,45 @@ pub(crate) struct SummaryJson {
     pub unchanged_count: usize,
 }
 
+/// JSON-serializable representation of a diff hunk
+#[derive(Debug, Serialize, Clone)]
+pub(crate) struct DiffHunkJson {
+    pub old_start: usize,
+    pub old_count: usize,
+    pub new_start: usize,
+    pub new_count: usize,
+    pub header: String,
+    pub lines: Vec<String>,
+}
+
+/// JSON-serializable representation of an implementation with code changes
+#[derive(Debug, Serialize)]
+pub(crate) struct ImplementationChangeJson {
+    pub implementation: Annotation,
+    pub hunks: Vec<DiffHunkJson>,
+}
+
+/// JSON-serializable representation of a requirement with code changes
+#[derive(Debug, Serialize)]
+pub(crate) struct RequirementChangesJson {
+    pub requirement: Annotation,
+    pub implementations: Vec<ImplementationChangeJson>,
+}
+
+/// JSON-serializable representation of orphaned code changes
+#[derive(Debug, Serialize)]
+pub(crate) struct OrphanedChangeJson {
+    pub file_path: String,
+    pub hunks: Vec<DiffHunkJson>,
+}
+
+/// JSON-serializable representation of code changes
+#[derive(Debug, Serialize)]
+pub(crate) struct CodeChangesJson {
+    pub requirement_changes: Vec<RequirementChangesJson>,
+    pub orphaned_changes: Vec<OrphanedChangeJson>,
+}
+
 /// JSON-serializable representation of the entire diff
 #[derive(Debug, Serialize)]
 pub(crate) struct DiffJson {
@@ -92,6 +134,7 @@ pub(crate) struct DiffJson {
     pub changed_requirements: Vec<ChangedRequirementJson>,
     pub unchanged_requirements: Vec<Annotation>,
     pub summary: SummaryJson,
+    pub code_changes: Option<CodeChangesJson>,
 }
 
 /// Compute the differences between two graphs.
@@ -154,6 +197,56 @@ pub fn compute_diff(old_graph: &Graph, new_graph: &Graph, old_root: &std::path::
         deleted_requirements: deleted_requirements_vec,
         changed_requirements: changed_requirements_vec,
         unchanged_requirements: unchanged_requirements_vec,
+    }
+}
+
+/// Convert a ChangeMapping to JSON-serializable format.
+pub fn change_mapping_to_json(change_mapping: &ChangeMapping) -> CodeChangesJson {
+    // Convert DiffHunk to DiffHunkJson
+    fn hunk_to_json(hunk: &DiffHunk) -> DiffHunkJson {
+        DiffHunkJson {
+            old_start: hunk.old_start,
+            old_count: hunk.old_count,
+            new_start: hunk.new_start,
+            new_count: hunk.new_count,
+            header: hunk.header.clone(),
+            lines: hunk.lines.clone(),
+        }
+    }
+
+    // Convert requirement changes
+    let mut requirement_changes: Vec<RequirementChangesJson> = change_mapping
+        .requirement_changes
+        .values()
+        .map(|req_change| RequirementChangesJson {
+            requirement: req_change.requirement.clone(),
+            implementations: req_change
+                .implementations
+                .iter()
+                .map(|impl_change| ImplementationChangeJson {
+                    implementation: impl_change.implementation.clone(),
+                    hunks: impl_change.hunks.iter().map(hunk_to_json).collect(),
+                })
+                .collect(),
+        })
+        .collect();
+
+    // Sort by requirement ID for consistent output
+    requirement_changes.sort_by(|a, b| a.requirement.id.cmp(&b.requirement.id));
+
+    // Convert orphaned changes
+    let orphaned_changes: Vec<OrphanedChangeJson> = change_mapping
+        .orphaned_changes
+        .iter()
+        .map(|orphaned| OrphanedChangeJson {
+            file_path: orphaned.file_path.display().to_string(),
+            hunks: orphaned.hunks.iter().map(hunk_to_json).collect(),
+        })
+        .collect();
+
+    CodeChangesJson {
+        requirement_changes,
+        orphaned_changes,
     }
 }
 

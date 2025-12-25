@@ -402,6 +402,125 @@ mod test_harness {
             );
             self
         }
+
+        /// Assert the number of requirements with code changes
+        pub fn assert_code_changes_count(self, expected: usize) -> Self {
+            let code_changes = self.json["code_changes"]
+                .as_object()
+                .expect("code_changes should be present");
+            let actual = code_changes["requirement_changes"].as_array().unwrap().len();
+            assert_eq!(
+                actual,
+                expected,
+                "Expected {} requirements with code changes, got {}",
+                expected,
+                actual
+            );
+            self
+        }
+
+        /// Assert the number of orphaned changes
+        pub fn assert_orphaned_changes_count(self, expected: usize) -> Self {
+            let code_changes = self.json["code_changes"]
+                .as_object()
+                .expect("code_changes should be present");
+            let actual = code_changes["orphaned_changes"].as_array().unwrap().len();
+            assert_eq!(
+                actual,
+                expected,
+                "Expected {} orphaned changes, got {}",
+                expected,
+                actual
+            );
+            self
+        }
+
+        /// Assert that a requirement has code changes
+        pub fn assert_requirement_has_code_changes(self, req_id: &str) -> Self {
+            let code_changes = self.json["code_changes"]
+                .as_object()
+                .expect("code_changes should be present");
+            let requirement_changes = code_changes["requirement_changes"].as_array().unwrap();
+
+            assert!(
+                requirement_changes.iter().any(|rc| rc["requirement"]["id"].as_str() == Some(req_id)),
+                "Expected requirement '{}' to have code changes, got {:?}",
+                req_id,
+                requirement_changes.iter().map(|rc| rc["requirement"]["id"].as_str()).collect::<Vec<_>>()
+            );
+            self
+        }
+
+        /// Assert that an implementation has code changes for a requirement
+        pub fn assert_implementation_has_changes(self, req_id: &str, impl_id: &str) -> Self {
+            let code_changes = self.json["code_changes"]
+                .as_object()
+                .expect("code_changes should be present");
+            let requirement_changes = code_changes["requirement_changes"].as_array().unwrap();
+
+            let req_change = requirement_changes
+                .iter()
+                .find(|rc| rc["requirement"]["id"].as_str() == Some(req_id))
+                .expect(&format!("Requirement '{}' not found in code changes", req_id));
+
+            let implementations = req_change["implementations"].as_array().unwrap();
+            assert!(
+                implementations.iter().any(|i| i["implementation"]["id"].as_str() == Some(impl_id)),
+                "Expected implementation '{}' to have changes for requirement '{}', got {:?}",
+                impl_id,
+                req_id,
+                implementations.iter().map(|i| i["implementation"]["id"].as_str()).collect::<Vec<_>>()
+            );
+            self
+        }
+
+        /// Assert that an orphaned change exists for a file
+        pub fn assert_has_orphaned_change_for_file(self, file_pattern: &str) -> Self {
+            let code_changes = self.json["code_changes"]
+                .as_object()
+                .expect("code_changes should be present");
+            let orphaned = code_changes["orphaned_changes"].as_array().unwrap();
+
+            assert!(
+                orphaned.iter().any(|o| {
+                    o["file_path"].as_str().map_or(false, |p| p.contains(file_pattern))
+                }),
+                "Expected orphaned change for file containing '{}', got {:?}",
+                file_pattern,
+                orphaned.iter().map(|o| o["file_path"].as_str()).collect::<Vec<_>>()
+            );
+            self
+        }
+
+        /// Assert that a requirement's implementation has a specific number of hunks
+        pub fn assert_implementation_hunk_count(self, req_id: &str, impl_id: &str, expected: usize) -> Self {
+            let code_changes = self.json["code_changes"]
+                .as_object()
+                .expect("code_changes should be present");
+            let requirement_changes = code_changes["requirement_changes"].as_array().unwrap();
+
+            let req_change = requirement_changes
+                .iter()
+                .find(|rc| rc["requirement"]["id"].as_str() == Some(req_id))
+                .expect(&format!("Requirement '{}' not found in code changes", req_id));
+
+            let implementations = req_change["implementations"].as_array().unwrap();
+            let implementation = implementations
+                .iter()
+                .find(|i| i["implementation"]["id"].as_str() == Some(impl_id))
+                .expect(&format!("Implementation '{}' not found", impl_id));
+
+            let actual = implementation["hunks"].as_array().unwrap().len();
+            assert_eq!(
+                actual,
+                expected,
+                "Expected {} hunks for implementation '{}', got {}",
+                expected,
+                impl_id,
+                actual
+            );
+            self
+        }
     }
 
     pub struct TestOutput {
@@ -1172,4 +1291,294 @@ fn test_diff_summary() {
         .assert_has_changed_requirement("req-1")
         .assert_has_changed_requirement("req-3")
         .assert_unchanged_count(0);
+}
+
+// ============================================================================
+// Code Change Mapping Tests
+// ============================================================================
+
+#[test]
+fn test_code_change_one_requirement() {
+    TestProject::new()
+        .with_markdown("design/reqs.md", r#"
+            # Requirements
+            * Auth requirement <glassware type="requirement" id="req-1" />
+        "#)
+        .with_typescript("src/auth.ts", r#"
+            // glassware[type=implementation, id=impl-1, requirements=req-1]
+            function authenticate(user: string) {
+                return validateUser(user);
+            }
+        "#)
+        .commit("Initial implementation")
+        .with_typescript("src/auth.ts", r#"
+            // glassware[type=implementation, id=impl-1, requirements=req-1]
+            function authenticate(user: string) {
+                const validated = validateUser(user);
+                logAuthAttempt(user);
+                return validated;
+            }
+        "#)
+        .commit("Add logging to auth")
+        .diff_json("HEAD~1")
+        .assert_code_changes_count(1)
+        .assert_requirement_has_code_changes("req-1")
+        .assert_implementation_has_changes("req-1", "impl-1")
+        .assert_orphaned_changes_count(0);
+}
+
+#[test]
+fn test_code_change_multiple_requirements() {
+    TestProject::new()
+        .with_markdown("design/reqs.md", r#"
+            # Requirements
+            * Auth requirement <glassware type="requirement" id="req-auth" />
+            * Logging requirement <glassware type="requirement" id="req-log" />
+        "#)
+        .with_typescript("src/auth.ts", r#"
+            // glassware[type=implementation, id=impl-auth, requirements=req-auth]
+            function authenticate(user: string) {
+                return validateUser(user);
+            }
+        "#)
+        .with_typescript("src/logger.ts", r#"
+            // glassware[type=implementation, id=impl-log, requirements=req-log]
+            function log(message: string) {
+                console.log(message);
+            }
+        "#)
+        .commit("Initial implementation")
+        .with_typescript("src/auth.ts", r#"
+            // glassware[type=implementation, id=impl-auth, requirements=req-auth]
+            function authenticate(user: string) {
+                const result = validateUser(user);
+                return result;
+            }
+        "#)
+        .with_typescript("src/logger.ts", r#"
+            // glassware[type=implementation, id=impl-log, requirements=req-log]
+            function log(message: string) {
+                const timestamp = new Date().toISOString();
+                console.log(`[${timestamp}] ${message}`);
+            }
+        "#)
+        .commit("Update both modules")
+        .diff_json("HEAD~1")
+        .assert_code_changes_count(2)
+        .assert_requirement_has_code_changes("req-auth")
+        .assert_requirement_has_code_changes("req-log")
+        .assert_implementation_has_changes("req-auth", "impl-auth")
+        .assert_implementation_has_changes("req-log", "impl-log")
+        .assert_orphaned_changes_count(0);
+}
+
+#[test]
+fn test_orphaned_code_changes() {
+    TestProject::new()
+        .with_markdown("design/reqs.md", r#"
+            # Requirements
+            * Auth requirement <glassware type="requirement" id="req-1" />
+        "#)
+        .with_typescript("src/auth.ts", r#"
+            // glassware[type=implementation, id=impl-1, requirements=req-1]
+            function authenticate(user: string) {
+                return validateUser(user);
+            }
+        "#)
+        .with_typescript("src/utils.ts", r#"
+            function helperFunction() {
+                return 42;
+            }
+        "#)
+        .commit("Initial implementation")
+        .with_typescript("src/utils.ts", r#"
+            function helperFunction() {
+                const value = 42;
+                return value;
+            }
+        "#)
+        .commit("Modify orphaned code")
+        .diff_json("HEAD~1")
+        .assert_code_changes_count(0)  // No requirements have code changes
+        .assert_orphaned_changes_count(1)
+        .assert_has_orphaned_change_for_file("src/utils.ts");
+}
+
+#[test]
+fn test_mixed_requirement_and_code_changes() {
+    TestProject::new()
+        .with_markdown("design/reqs.md", r#"
+            # Requirements
+            * Original requirement <glassware type="requirement" id="req-1" />
+        "#)
+        .with_typescript("src/code.ts", r#"
+            // glassware[type=implementation, id=impl-1, requirements=req-1]
+            function doSomething() {
+                return true;
+            }
+        "#)
+        .commit("Initial version")
+        .with_markdown("design/reqs.md", r#"
+            # Requirements
+            * Original requirement <glassware type="requirement" id="req-1" />
+            * New requirement <glassware type="requirement" id="req-2" />
+        "#)
+        .with_typescript("src/code.ts", r#"
+            // glassware[type=implementation, id=impl-1, requirements=req-1]
+            function doSomething() {
+                const result = true;
+                return result;
+            }
+        "#)
+        .diff_json("HEAD~1")
+        .assert_new_count(1)
+        .assert_has_new_requirement("req-2")
+        .assert_code_changes_count(1)
+        .assert_requirement_has_code_changes("req-1")
+        .assert_implementation_has_changes("req-1", "impl-1")
+        .assert_orphaned_changes_count(0);
+}
+
+#[test]
+fn test_multiple_implementations_one_requirement() {
+    TestProject::new()
+        .with_markdown("design/reqs.md", r#"
+            # Requirements
+            * Database requirement <glassware type="requirement" id="req-db" />
+        "#)
+        .with_typescript("src/db.ts", r#"
+            // glassware[type=implementation, id=impl-connect, requirements=req-db]
+            function connect() {
+                return createConnection();
+            }
+
+            // glassware[type=implementation, id=impl-query, requirements=req-db]
+            function query(sql: string) {
+                return executeQuery(sql);
+            }
+        "#)
+        .commit("Initial implementation")
+        .with_typescript("src/db.ts", r#"
+            // glassware[type=implementation, id=impl-connect, requirements=req-db]
+            function connect() {
+                const conn = createConnection();
+                return conn;
+            }
+
+            // glassware[type=implementation, id=impl-query, requirements=req-db]
+            function query(sql: string) {
+                const result = executeQuery(sql);
+                return result;
+            }
+        "#)
+        .commit("Update db module")
+        .diff_json("HEAD~1")
+        .assert_code_changes_count(1)
+        .assert_requirement_has_code_changes("req-db")
+        .assert_implementation_has_changes("req-db", "impl-connect")
+        .assert_implementation_has_changes("req-db", "impl-query")
+        .assert_orphaned_changes_count(0);
+}
+
+#[test]
+fn test_one_implementation_multiple_requirements() {
+    TestProject::new()
+        .with_markdown("design/reqs.md", r#"
+            # Requirements
+            * Auth requirement <glassware type="requirement" id="req-auth" />
+            * Logging requirement <glassware type="requirement" id="req-log" />
+        "#)
+        .with_typescript("src/auth.ts", r#"
+            // glassware[type=implementation, id=impl-1, requirements=req-auth,req-log]
+            function authenticate(user: string) {
+                return validateUser(user);
+            }
+        "#)
+        .commit("Initial implementation")
+        .with_typescript("src/auth.ts", r#"
+            // glassware[type=implementation, id=impl-1, requirements=req-auth,req-log]
+            function authenticate(user: string) {
+                const result = validateUser(user);
+                return result;
+            }
+        "#)
+        .commit("Update auth")
+        .diff_json("HEAD~1")
+        .assert_code_changes_count(2)  // Both requirements affected
+        .assert_requirement_has_code_changes("req-auth")
+        .assert_requirement_has_code_changes("req-log")
+        .assert_implementation_has_changes("req-auth", "impl-1")
+        .assert_implementation_has_changes("req-log", "impl-1")
+        .assert_orphaned_changes_count(0);
+}
+
+#[test]
+fn test_code_change_outside_implementation() {
+    TestProject::new()
+        .with_markdown("design/reqs.md", r#"
+            # Requirements
+            * Feature requirement <glassware type="requirement" id="req-1" />
+        "#)
+        .with_typescript("src/code.ts", r#"
+            function helperFunction() {
+                return 1;
+            }
+
+            // glassware[type=implementation, id=impl-1, requirements=req-1]
+            function mainFunction() {
+                return helperFunction();
+            }
+        "#)
+        .commit("Initial implementation")
+        .with_typescript("src/code.ts", r#"
+            function helperFunction() {
+                const value = 1;
+                return value;
+            }
+
+            // glassware[type=implementation, id=impl-1, requirements=req-1]
+            function mainFunction() {
+                return helperFunction();
+            }
+        "#)
+        .commit("Modify helper function")
+        .diff_json("HEAD~1")
+        .assert_code_changes_count(0)  // Change is outside implementation region
+        .assert_orphaned_changes_count(1)
+        .assert_has_orphaned_change_for_file("src/code.ts");
+}
+
+#[test]
+fn test_code_change_with_multi_line_region() {
+    TestProject::new()
+        .with_markdown("design/reqs.md", r#"
+            # Requirements
+            * Complex logic requirement <glassware type="requirement" id="req-1" />
+        "#)
+        .with_typescript("src/logic.ts", r#"
+            // glassware-begin[type=implementation, id=impl-region, requirements=req-1]
+            if (condition) {
+                doSomething();
+            } else {
+                doSomethingElse();
+            }
+            // glassware-end[impl-region]
+        "#)
+        .commit("Initial implementation")
+        .with_typescript("src/logic.ts", r#"
+            // glassware-begin[type=implementation, id=impl-region, requirements=req-1]
+            if (condition) {
+                doSomething();
+                logAction("something");
+            } else {
+                doSomethingElse();
+            }
+            // glassware-end[impl-region]
+        "#)
+        .commit("Add logging to logic")
+        .diff_json("HEAD~1")
+        .assert_code_changes_count(1)
+        .assert_requirement_has_code_changes("req-1")
+        .assert_implementation_has_changes("req-1", "impl-region")
+        .assert_orphaned_changes_count(0);
 }
