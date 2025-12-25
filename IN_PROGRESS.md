@@ -232,13 +232,43 @@ All tasks completed. The `glassware diff` command now includes:
 
 ---
 
-## Next Phase
+## Current Phase: Phase 6
 
-All planned phases (1-5) are now complete! The `glassware` CLI has full functionality for:
-- Finding and parsing requirement and implementation annotations
-- Building and validating dependency graphs
-- Tracking precise code locations with AST-based parsing
-- Diffing requirements between commits
-- Mapping code changes to requirements
+### Phase 6: Flexible File Discovery with .gitignore Support
 
-The MVP is complete and ready for use.
+**Goal**: Replace hardcoded directory paths with recursive file scanning that respects `.gitignore` rules.
+
+**Delivers**: Glassware works with any project structure without requiring specific directory layouts.
+
+**Tasks**:
+
+- [ ] Update dependencies in Cargo.toml
+  - [ ] Replace `glob` with `ignore` crate
+  - [ ] Verify build succeeds with new dependency
+
+- [ ] Rewrite file scanner in `src/project/scanner.rs`
+  - [ ] Replace glob-based implementation with `ignore::WalkBuilder`
+  - [ ] Configure to start from project root
+  - [ ] Set up file type filtering for `*.md` and `*.ts` extensions
+  - [ ] Ensure `.gitignore` rules are automatically respected
+  - [ ] Remove hardcoded `design/*.md` and `src/**/*.ts` patterns
+
+- [ ] Verify existing tests still pass
+  - [ ] Run full test suite to ensure no regressions
+  - [ ] Fix any tests that assume specific directory structure
+
+- [ ] Add new integration tests for file discovery
+  - [ ] Test: Files found in various nested directories
+  - [ ] Test: `.gitignore` excludes directories (e.g., `node_modules`)
+  - [ ] Test: `.gitignore` excludes specific files
+  - [ ] Test: Nested `.gitignore` files are respected
+  - [ ] Test: Hidden directories (except `.git`) are handled appropriately
+
+- [ ] Update documentation
+  - [ ] Update any help text or error messages mentioning specific directories
+  - [ ] Verify README or other docs don't reference old directory structure
+
+**Notes**:
+- The `ignore` crate is the same one used by `ripgrep`, so it's well-tested
+- It automatically handles `.gitignore`, `.git/info/exclude`, and global gitignore
+- Should maintain performance even with large repositories since ignored directories are skipped entirely
