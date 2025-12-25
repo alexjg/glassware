@@ -1,3 +1,5 @@
+pub mod diff;
+
 use std::collections::{HashMap, HashSet};
 use thiserror::Error;
 

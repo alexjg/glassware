@@ -1,3 +1,4 @@
+pub mod diff;
 pub mod output;
 
 use clap::{Parser, Subcommand};
@@ -20,12 +21,18 @@ pub enum Commands {
         /// The annotation ID to show
         id: String,
     },
+    /// Show changes to requirements between commits
+    Diff {
+        /// The commit, branch, or tag to compare against (e.g., HEAD~1, main, abc123)
+        commitish: String,
+    },
 }
 
 /// Run a CLI command.
 pub fn run_command(root: &Path, command: Option<Commands>) -> anyhow::Result<i32> {
     match command {
         Some(Commands::Show { id }) => run_show_command(root, &id),
+        Some(Commands::Diff { commitish }) => diff::run_diff_command(root, &commitish),
         None => run_default_command(root),
     }
 }

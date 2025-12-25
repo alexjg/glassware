@@ -126,6 +126,46 @@ mod test_harness {
         pub fn path(&self) -> &Path {
             &self.path
         }
+
+        /// Create a git commit with all changes
+        pub fn commit(self, message: &str) -> Self {
+            // Configure git user (required for commits)
+            Command::new("git")
+                .args(["config", "user.email", "test@example.com"])
+                .current_dir(&self.path)
+                .output()
+                .expect("Failed to set git user email");
+
+            Command::new("git")
+                .args(["config", "user.name", "Test User"])
+                .current_dir(&self.path)
+                .output()
+                .expect("Failed to set git user name");
+
+            // Add all files
+            let add_output = Command::new("git")
+                .args(["add", "-A"])
+                .current_dir(&self.path)
+                .output()
+                .expect("Failed to git add");
+
+            if !add_output.status.success() {
+                panic!("git add failed: {}", String::from_utf8_lossy(&add_output.stderr));
+            }
+
+            // Commit
+            let commit_output = Command::new("git")
+                .args(["commit", "-m", message, "--allow-empty"])
+                .current_dir(&self.path)
+                .output()
+                .expect("Failed to git commit");
+
+            if !commit_output.status.success() {
+                panic!("git commit failed: {}", String::from_utf8_lossy(&commit_output.stderr));
+            }
+
+            self
+        }
     }
 
     /// Wrapper for annotation JSON with helper methods
@@ -791,4 +831,195 @@ fn test_markdown_annotation_in_footnote() {
         .assert_id("req-footnote")
         .assert_type("requirement")
         .assert_file_contains("design/reqs.md");
+}
+
+// ============================================================================
+// Diff command tests
+// ============================================================================
+
+#[test]
+fn test_diff_debug_commits() {
+    use std::process::Command;
+
+    let project = TestProject::new()
+        .with_markdown("design/reqs.md", r#"
+            # Requirements
+
+            * First requirement <glassware type="requirement" id="req-1" />
+        "#)
+        .commit("First commit");
+
+    // Check that the file exists in HEAD
+    let show_output = Command::new("git")
+        .args(["show", "HEAD:design/reqs.md"])
+        .current_dir(project.path())
+        .output()
+        .expect("Failed to run git show");
+
+    let content = String::from_utf8_lossy(&show_output.stdout);
+    assert!(content.contains("req-1"), "First commit should contain req-1");
+
+    let project = project
+        .with_markdown("design/reqs.md", r#"
+            # Requirements
+
+            * First requirement <glassware type="requirement" id="req-1" />
+            * Second requirement <glassware type="requirement" id="req-2" />
+        "#)
+        .commit("Second commit");
+
+    // Check that the file exists in HEAD
+    let show_output = Command::new("git")
+        .args(["show", "HEAD:design/reqs.md"])
+        .current_dir(project.path())
+        .output()
+        .expect("Failed to run git show");
+
+    let content = String::from_utf8_lossy(&show_output.stdout);
+    assert!(content.contains("req-2"), "Second commit should contain req-2");
+
+    // Check HEAD~1
+    let show_output = Command::new("git")
+        .args(["show", "HEAD~1:design/reqs.md"])
+        .current_dir(project.path())
+        .output()
+        .expect("Failed to run git show");
+
+    let content = String::from_utf8_lossy(&show_output.stdout);
+    assert!(content.contains("req-1"), "First commit should still contain req-1");
+    assert!(!content.contains("req-2"), "First commit should NOT contain req-2");
+}
+
+#[test]
+fn test_diff_no_changes() {
+    TestProject::new()
+        .with_markdown("design/reqs.md", r#"
+            # Requirements
+
+            * First requirement <glassware type="requirement" id="req-1" />
+            * Second requirement <glassware type="requirement" id="req-2" />
+        "#)
+        .commit("Initial commit")
+        .run_glassware_with_args(&["diff", "HEAD"])
+        .assert_success()
+        .assert_stdout_contains("No changes to requirements");
+}
+
+#[test]
+fn test_diff_new_requirement() {
+    let project = TestProject::new()
+        .with_markdown("design/reqs.md", r#"
+            # Requirements
+
+            * First requirement <glassware type="requirement" id="req-1" />
+        "#)
+        .commit("Initial commit")
+        .with_markdown("design/reqs.md", r#"
+            # Requirements
+
+            * First requirement <glassware type="requirement" id="req-1" />
+            * Second requirement <glassware type="requirement" id="req-2" />
+        "#)
+        .commit("Add req-2");
+
+    project
+        .run_glassware_with_args(&["diff", "HEAD~1"])
+        .assert_failure() // Exit code 1 when there are changes
+        .assert_stdout_contains("New Requirements (1)")
+        .assert_stdout_contains("req-2");
+}
+
+#[test]
+fn test_diff_deleted_requirement() {
+    let project = TestProject::new()
+        .with_markdown("design/reqs.md", r#"
+            # Requirements
+
+            * First requirement <glassware type="requirement" id="req-1" />
+            * Second requirement <glassware type="requirement" id="req-2" />
+        "#)
+        .commit("Initial commit")
+        .with_markdown("design/reqs.md", r#"
+            # Requirements
+
+            * First requirement <glassware type="requirement" id="req-1" />
+        "#)
+        .commit("Delete req-2");
+
+    project
+        .run_glassware_with_args(&["diff", "HEAD~1"])
+        .assert_failure() // Exit code 1 when there are changes
+        .assert_stdout_contains("Deleted Requirements (1)")
+        .assert_stdout_contains("req-2");
+}
+
+#[test]
+fn test_diff_changed_requirement() {
+    let project = TestProject::new()
+        .with_markdown("design/reqs.md", r#"
+            # Requirements
+
+            * First requirement <glassware type="requirement" id="req-1" />
+        "#)
+        .commit("Initial commit")
+        .with_markdown("design/reqs.md", r#"
+            # Requirements
+
+            Some text here.
+
+            * First requirement <glassware type="requirement" id="req-1" />
+        "#)
+        .commit("Change req-1 location");
+
+    project
+        .run_glassware_with_args(&["diff", "HEAD~1"])
+        .assert_failure() // Exit code 1 when there are changes
+        .assert_stdout_contains("Changed Requirements (1)")
+        .assert_stdout_contains("req-1");
+}
+
+#[test]
+fn test_diff_with_invalid_commitish() {
+    TestProject::new()
+        .with_markdown("design/reqs.md", r#"
+            # Requirements
+
+            * First requirement <glassware type="requirement" id="req-1" />
+        "#)
+        .commit("Initial commit")
+        .run_glassware_with_args(&["diff", "nonexistent-commit"])
+        .assert_failure()
+        .assert_stderr_contains("Invalid commitish");
+}
+
+#[test]
+fn test_diff_summary() {
+    let project = TestProject::new()
+        .with_markdown("design/reqs.md", r#"
+            # Requirements
+
+            * First requirement <glassware type="requirement" id="req-1" />
+            * Second requirement <glassware type="requirement" id="req-2" />
+            * Third requirement <glassware type="requirement" id="req-3" />
+        "#)
+        .commit("Initial commit")
+        .with_markdown("design/reqs.md", r#"
+            # Requirements
+
+            More text here.
+
+            * First requirement <glassware type="requirement" id="req-1" />
+            * Third requirement <glassware type="requirement" id="req-3" />
+            * Fourth requirement <glassware type="requirement" id="req-4" />
+        "#)
+        .commit("Multiple changes");
+
+    project
+        .run_glassware_with_args(&["diff", "HEAD~1"])
+        .assert_failure() // Exit code 1 when there are changes
+        .assert_stdout_contains("Summary:")
+        .assert_stdout_contains("1 new") // req-4
+        .assert_stdout_contains("1 deleted") // req-2
+        .assert_stdout_contains("2 changed") // req-1 and req-3 (both line changed)
+        .assert_stdout_contains("0 unchanged"); // none
 }

@@ -1,5 +1,6 @@
 mod annotation;
 mod cli;
+mod git;
 mod graph;
 mod parser;
 mod project;
