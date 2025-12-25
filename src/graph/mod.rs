@@ -1,3 +1,4 @@
+pub mod change_mapping;
 pub mod diff;
 
 use std::collections::{HashMap, HashSet};

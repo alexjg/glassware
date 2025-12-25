@@ -2,7 +2,8 @@ use std::path::Path;
 
 use crate::cli::OutputFormat;
 use crate::git;
-use crate::graph::{diff::compute_diff, Graph};
+use crate::git::diff_parser::parse_unified_diff;
+use crate::graph::{change_mapping::map_changes_to_requirements, diff::compute_diff, Graph};
 use crate::project::scan_all_files;
 
 pub fn run_diff_command(root: &Path, commitish: &str, format: OutputFormat) -> anyhow::Result<i32> {
@@ -21,11 +22,16 @@ pub fn run_diff_command(root: &Path, commitish: &str, format: OutputFormat) -> a
     // Compute the diff
     let diff = compute_diff(&old_graph, &current_graph, old_root, root);
 
+    // Get code-level changes
+    let unified_diff = git::get_unified_diff(commitish, root)?;
+    let file_diffs = parse_unified_diff(&unified_diff)?;
+    let change_mapping = map_changes_to_requirements(&current_graph, file_diffs);
+
     // Output based on format
     match format {
         OutputFormat::Text => {
             // Display the diff in human-readable format
-            display_diff(&diff, commitish);
+            display_diff(&diff, commitish, &change_mapping);
 
             // Return exit code 1 if there are changes, 0 otherwise
             if diff.has_changes() {
@@ -46,7 +52,11 @@ pub fn run_diff_command(root: &Path, commitish: &str, format: OutputFormat) -> a
     }
 }
 
-fn display_diff(diff: &crate::graph::diff::GraphDiff, commitish: &str) {
+fn display_diff(
+    diff: &crate::graph::diff::GraphDiff,
+    commitish: &str,
+    change_mapping: &crate::graph::change_mapping::ChangeMapping,
+) {
     println!("Comparing {} to current working tree\n", commitish);
 
     if !diff.has_changes() {
@@ -115,4 +125,47 @@ fn display_diff(diff: &crate::graph::diff::GraphDiff, commitish: &str) {
         diff.changed_requirements.len(),
         diff.unchanged_requirements.len()
     );
+
+    // Show code changes
+    if !change_mapping.requirement_changes.is_empty() {
+        println!("\nRequirements with Code Changes:");
+        for (req_id, req_changes) in &change_mapping.requirement_changes {
+            println!("\n  {}", req_id);
+            if let Some(title) = req_changes.requirement.attributes.get("title") {
+                println!("    {}", title.join(", "));
+            }
+            for impl_change in &req_changes.implementations {
+                println!("    {} at {}",
+                    impl_change.implementation.id,
+                    impl_change.implementation.location.display()
+                );
+                for hunk in &impl_change.hunks {
+                    let added = hunk.lines.iter().filter(|l| l.starts_with('+')).count();
+                    let removed = hunk.lines.iter().filter(|l| l.starts_with('-')).count();
+                    println!("      @@ -{},{} +{},{} @@ ({} added, {} removed)",
+                        hunk.old_start, hunk.old_count,
+                        hunk.new_start, hunk.new_count,
+                        added, removed
+                    );
+                }
+            }
+        }
+    }
+
+    // Show orphaned changes
+    if !change_mapping.orphaned_changes.is_empty() {
+        println!("\nOrphaned Changes (not linked to requirements):");
+        for orphaned in &change_mapping.orphaned_changes {
+            println!("  {}", orphaned.file_path.display());
+            for hunk in &orphaned.hunks {
+                let added = hunk.lines.iter().filter(|l| l.starts_with('+')).count();
+                let removed = hunk.lines.iter().filter(|l| l.starts_with('-')).count();
+                println!("    @@ -{},{} +{},{} @@ ({} added, {} removed)",
+                    hunk.old_start, hunk.old_count,
+                    hunk.new_start, hunk.new_count,
+                    added, removed
+                );
+            }
+        }
+    }
 }

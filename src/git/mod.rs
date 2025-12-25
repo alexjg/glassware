@@ -1,3 +1,5 @@
+pub mod diff_parser;
+
 use std::path::Path;
 use std::process::Command;
 use tempfile::TempDir;
@@ -107,6 +109,39 @@ pub fn extract_commit_to_temp(commitish: &str, project_root: &Path) -> Result<Te
             message: format!("Failed to run tar: {}", e),
         }),
     }
+}
+
+/// Get the unified diff between a commit and the working tree.
+///
+/// Returns the raw unified diff output from `git diff`.
+pub fn get_unified_diff(commitish: &str, project_root: &Path) -> Result<String, GitError> {
+    // First validate the commitish
+    validate_commitish(commitish, project_root)?;
+
+    // Run git diff to get unified diff output
+    let output = Command::new("git")
+        .arg("diff")
+        .arg(commitish)
+        .arg("--unified=3")
+        .current_dir(project_root)
+        .output()
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                GitError::GitNotFound
+            } else {
+                GitError::IoError(e)
+            }
+        })?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(GitError::CommandFailed {
+            message: format!("git diff failed: {}", stderr.trim()),
+        });
+    }
+
+    let diff_output = String::from_utf8_lossy(&output.stdout).to_string();
+    Ok(diff_output)
 }
 
 #[cfg(test)]
