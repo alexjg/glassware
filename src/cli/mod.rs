@@ -1,16 +1,35 @@
 pub mod diff;
-pub mod output;
 
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use std::path::Path;
 
+use crate::config::Config;
 use crate::graph::Graph;
 use crate::project::scan_all_files;
+use crate::query::{execute_query, format_grouped_query_results, format_query_results, GroupMode};
 
-#[derive(Debug, Clone, ValueEnum)]
-pub enum OutputFormat {
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub(crate) enum OutputFormat {
     Text,
     Json,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum, Default)]
+pub(crate) enum CliGroupMode {
+    /// Node appears only in the first matching group
+    #[default]
+    Unique,
+    /// Node appears in all matching groups
+    Duplicate,
+}
+
+impl From<CliGroupMode> for GroupMode {
+    fn from(mode: CliGroupMode) -> Self {
+        match mode {
+            CliGroupMode::Unique => GroupMode::Unique,
+            CliGroupMode::Duplicate => GroupMode::Duplicate,
+        }
+    }
 }
 
 #[derive(Parser, Debug)]
@@ -22,54 +41,128 @@ pub struct Cli {
 
 #[derive(Subcommand, Debug)]
 pub enum Commands {
+    /// Initialize a new glassware project with default configuration
+    Init {
+        /// Overwrite existing glassware.toml if present
+        #[arg(long)]
+        force: bool,
+    },
     /// Show details of a specific annotation as JSON
     Show {
         /// The annotation ID to show
         id: String,
     },
-    /// Show changes to requirements between commits
+    /// Show changes to annotations between commits for a named query
     Diff {
-        /// The commit, branch, or tag to compare against (e.g., HEAD~1, main, abc123)
-        commitish: String,
+        /// The name of the query to execute (defined in glassware.toml)
+        query_name: String,
+
+        /// The commit to compare from (default: HEAD)
+        #[arg(long)]
+        from: Option<String>,
+
+        /// The commit to compare to (default: working tree)
+        #[arg(long)]
+        to: Option<String>,
 
         /// Output format (default: text)
         #[arg(long, value_enum, default_value = "text")]
         format: OutputFormat,
+
+        /// How to handle nodes that match multiple groups (default: unique)
+        #[arg(long, value_enum, default_value = "unique")]
+        group_mode: CliGroupMode,
+    },
+    /// Execute a named query from the configuration
+    Query {
+        /// The name of the query to execute (defined in glassware.toml)
+        name: String,
+
+        /// Output format (default: text)
+        #[arg(long, value_enum, default_value = "text")]
+        format: OutputFormat,
+
+        /// Group results by a path expression (e.g., "outgoing.implements")
+        #[arg(long)]
+        group_by: Option<String>,
+
+        /// How to handle nodes that match multiple groups (default: unique)
+        #[arg(long, value_enum, default_value = "unique")]
+        group_mode: CliGroupMode,
     },
 }
 
-/// Run a CLI command.
-pub fn run_command(root: &Path, command: Option<Commands>) -> anyhow::Result<i32> {
-    match command {
-        Some(Commands::Show { id }) => run_show_command(root, &id),
-        Some(Commands::Diff { commitish, format }) => diff::run_diff_command(root, &commitish, format),
-        None => run_default_command(root),
+/// Run the init command: create a glassware.toml file.
+pub fn run_init_command(force: bool) -> anyhow::Result<i32> {
+    let config_path = std::env::current_dir()?.join("glassware.toml");
+
+    // Check if config already exists
+    if config_path.exists() && !force {
+        eprintln!("Error: glassware.toml already exists in this directory.");
+        eprintln!("Use --force to overwrite.");
+        return Ok(1);
     }
+
+    // Create default config
+    let config = Config::default_config();
+
+    // Write to file
+    config.write_to_file(&config_path)?;
+
+    if force && config_path.exists() {
+        println!("glassware.toml overwritten successfully.");
+    } else {
+        println!("glassware.toml created successfully.");
+    }
+    println!("\nNext steps:");
+    println!("  1. Add annotations to your code (markdown or TypeScript files)");
+    println!("  2. Run 'glassware query unmet-requirements' to see unimplemented requirements");
+
+    Ok(0)
 }
 
-/// Run the default command: show requirements and their implementation status.
-pub fn run_default_command(root: &Path) -> anyhow::Result<i32> {
-    let annotations = scan_all_files(root)?;
-    let graph = Graph::build(annotations)?;
-
-    let requirements = graph.requirements();
-    let implementations = graph.implementations();
-    let unimplemented = graph.unimplemented_requirements();
-
-    output::display_status(&requirements, &implementations, &unimplemented);
-
-    // Exit with code 1 if any requirements are unimplemented
-    if unimplemented.is_empty() {
-        Ok(0)
-    } else {
-        Ok(1)
+/// Run a CLI command.
+pub fn run_command(root: &Path, config: &Config, command: Option<Commands>) -> anyhow::Result<i32> {
+    match command {
+        Some(Commands::Init { .. }) => {
+            // Already handled in main.rs before config is loaded
+            unreachable!("Init command should be handled before config loading")
+        }
+        Some(Commands::Show { id }) => run_show_command(root, config, &id),
+        Some(Commands::Diff {
+            query_name,
+            from,
+            to,
+            format,
+            group_mode,
+        }) => diff::run_diff_command(
+            root,
+            config,
+            &query_name,
+            from.as_deref(),
+            to.as_deref(),
+            format,
+            group_mode,
+        ),
+        Some(Commands::Query {
+            name,
+            format,
+            group_by,
+            group_mode,
+        }) => run_query_command(root, config, &name, format, group_by.as_deref(), group_mode),
+        None => {
+            // No subcommand provided - print help
+            Cli::command().print_help()?;
+            println!(); // Add newline after help
+            Ok(0)
+        }
     }
 }
 
 /// Run the show command: output a specific annotation as JSON.
-pub fn run_show_command(root: &Path, id: &str) -> anyhow::Result<i32> {
+pub fn run_show_command(root: &Path, config: &Config, id: &str) -> anyhow::Result<i32> {
     let annotations = scan_all_files(root)?;
-    let graph = Graph::build(annotations)?;
+    let graph = Graph::build(annotations, config)?;
     let id = match id.parse() {
         Ok(aid) => aid,
         Err(_) => {
@@ -86,5 +179,55 @@ pub fn run_show_command(root: &Path, id: &str) -> anyhow::Result<i32> {
     } else {
         eprintln!("Error: Annotation '{}' not found", id);
         Ok(1)
+    }
+}
+
+/// Run the query command: execute a named query and display results.
+fn run_query_command(
+    root: &Path,
+    config: &Config,
+    query_name: &str,
+    format: OutputFormat,
+    group_by_flag: Option<&str>,
+    group_mode: CliGroupMode,
+) -> anyhow::Result<i32> {
+    let annotations = scan_all_files(root)?;
+    let graph = Graph::build(annotations, config)?;
+
+    match execute_query(query_name, config, &graph) {
+        Ok(result) => {
+            // Determine group_by: CLI flag overrides config
+            let group_by = group_by_flag.or_else(|| {
+                config
+                    .queries
+                    .get(query_name)
+                    .and_then(|q| q.group_by.as_deref())
+            });
+
+            let output = if let Some(group_by_path) = group_by {
+                match format_grouped_query_results(
+                    &result,
+                    group_by_path,
+                    group_mode.into(),
+                    &graph,
+                    format,
+                    root,
+                ) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        eprintln!("Error: {}", e);
+                        return Ok(1);
+                    }
+                }
+            } else {
+                format_query_results(&result, &graph, format, root)
+            };
+            println!("{}", output);
+            Ok(0)
+        }
+        Err(e) => {
+            eprintln!("Error: {}", e);
+            Ok(1)
+        }
     }
 }
