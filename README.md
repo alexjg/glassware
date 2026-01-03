@@ -14,7 +14,7 @@ Exactly what the relationships between different pieces of prose in the project 
 
 ## An example
 
-Let's say you're working on a task tracking app. This is a small project so you've written an infomal requirements document in README.md:
+Let's say you're working on a task tracking app. This is a small project so you've written an informal requirements document in README.md:
 
 ```markdown
 # Taskalot
@@ -25,36 +25,38 @@ Taskalot is a task tracking tool which:
 * Presents a simple command line interface for managing items
 ```
 
-Now, we want to use Glassware to help us drive development of this tool, we start by initializing `glassware` 
+Now, we want to use Glassware to help us drive development of this tool, we start by initializing `glassware`:
 
 ```bash
-$ glassware init README.md
-> glassware initialized using README.md as requirements
-> 
-> No requirements found
+$ glassware init
+glassware.toml created successfully.
+
+Next steps:
+  1. Add annotations to your code (markdown or TypeScript files)
+  2. Run 'glassware query unmet-requirements' to see unimplemented requirements
 ```
 
-This has initialized Glassware in the current directory, using README.md as the requirements doc, and then noted that it could not find any requirements.
-
-The first thing we need to do is annotate the document with requirements:
-
+This has initialized Glassware in the current directory, creating a configuration file. Let's annotate the document with requirements:
 
 ```markdown
 # Taskalot
 
 Taskalot is a task tracking tool which:
 
-* Manages a JSON file containing todo list items <requirement id=1 />
-* Presents a simple command line interface for managing items <requirement id=2 />
+* Manages a JSON file containing todo list items <glassware type="requirement" id="json-storage" />
+* Presents a simple command line interface for managing items <glassware type="requirement" id="cli-interface" />
 ```
 
-Now if we run Glassware;
+Now if we run Glassware:
 
 ```bash
-$ glassware
-> Unimplemented Requirements:
-> > 1: Manages a JSON file containing todo list items (README.md line 5)
-> > 2: Presents a simple command line interface for managing items (README.md line 6) 
+$ glassware query unmet-requirements
+ID            Type         Location        Text
+-----------   -----------  -------------   --------------------------------------------------
+json-storage  requirement  README.md:5     * Manages a JSON file containing todo list items
+cli-interface requirement  README.md:6     * Presents a simple command line interface...
+
+2 result(s)
 ```
 
 Great, this is true, we haven't implemented these things. Let's fix that.
@@ -68,7 +70,7 @@ const taskfile: {
     tasks: {task: string, done: boolean}[]
 } =  fs.readFile("tasks.json")
 
-// glassware[implements=1]
+// glassware[type=implementation, id=impl-json, requirements=json-storage]
 function printTasks() {
     console.log("Tasks")
     for (const task of tasks.taskfile) {
@@ -76,7 +78,7 @@ function printTasks() {
     }
 }
 
-// glassware[implements=2]
+// glassware[type=implementation, id=impl-cli, requirements=cli-interface]
 function addTask() {
     task = {
         name: process.argv[3],
@@ -91,98 +93,234 @@ if (process.argv[2] === "show") {
 }
 ```
 
-Now, if we run `glassware` we can see that the requirements are met,
+Now, if we run `glassware query unmet-requirements` we can see that all requirements are implemented:
 
 ```bash
-$ glassware
-> - All requirements implemented
-> - 6 lines of unattributed code
+$ glassware query unmet-requirements
+No results for query 'unmet-requirements'.
 ```
 
-Hang on though, what's this "unattributed code" stat at the end? This is telling us that glassware doesn't know what the last six lines of code in the file are for. We _could_ fix this by adding a new feature, which just describes that there is a part of the codebase which parses command line arguments, but this feels a bit redundant. Instead, we add a new section to our readme:
+We can also query for all implementations and see them grouped by the requirement they implement:
 
-```markdown
-# Taskalot 
+```bash
+$ glassware query impls --group-by outgoing.implements
+Query: impls (grouped by: outgoing.implements)
 
-...
+## json-storage (requirement)
+  ID         Type            Location      Text
+  ---------  --------------  ------------  --------------------------------
+  impl-json  implementation  main.ts:8     function printTasks() {
+1 member(s)
 
-## Design
+## cli-interface (requirement)
+  ID        Type            Location      Text
+  --------  --------------  ------------  --------------------------------
+  impl-cli  implementation  main.ts:16    function addTask() {
+1 member(s)
 
-The command line interface is parsed in main.js and work is dispatched to the implementation functions. <design id=1 />
+Total: 2 result(s) in 2 group(s)
 ```
 
-Now, we update our glassware annotations in the source code:
+### Multi-line regions
+
+Sometimes an implementation spans multiple statements. You can use region annotations for this:
 
 ```typescript
-...
-
-// glassware-begin[design=1]
+// glassware-begin[type=implementation, id=impl-dispatch, requirements=cli-interface]
 if (process.argv[2] === "show") {
     printTasks()
 } else if (process.argv[2] === "add") {
     addTask()
 }
-// glassware-end[design=1]
+// glassware-end[impl-dispatch]
 ```
 
-Now when we run glassware again:
+## Configuration
+
+Glassware is configured via a `glassware.toml` file in your project root. The default configuration created by `glassware init` looks like this:
+
+```toml
+node_types = ["requirement", "implementation"]
+
+[edge_types.implements]
+attribute = "requirements"
+from = "implementation"
+to = "requirement"
+
+[queries.unmet-requirements]
+filter = "type:requirement AND NOT exists(incoming.implements)"
+
+[queries.impls]
+filter = "type:implementation"
+```
+
+### Node Types
+
+The `node_types` array defines what kinds of annotations are valid in your project. The default includes `requirement` and `implementation`, but you can add others like `test`, `specification`, `design`, etc.
+
+### Edge Types
+
+Edge types define relationships between nodes. Each edge type specifies:
+- `attribute`: The annotation attribute that creates this edge (e.g., `requirements`)
+- `from`: The node type that can have this attribute
+- `to`: The node type that the attribute references
+
+### Queries
+
+Queries are named filters that you can run with `glassware query <name>`.
+
+#### Filter Syntax
+
+**Type filters** match nodes of a specific type:
+
+```toml
+# Find all requirements
+filter = "type:requirement"
+
+# Find all tests
+filter = "type:test"
+```
+
+**Boolean operators** combine expressions with `AND`, `OR`, and `NOT`:
+
+```toml
+# Requirements that are NOT implemented
+filter = "type:requirement AND NOT exists(incoming.implements)"
+
+# Requirements or specifications
+filter = "type:requirement OR type:specification"
+
+# Implementations that don't have tests
+filter = "type:implementation AND NOT exists(incoming.tests)"
+```
+
+**Parentheses** control precedence:
+
+```toml
+# Requirements or specs, but only if they lack implementations
+filter = "(type:requirement OR type:specification) AND NOT exists(incoming.implements)"
+```
+
+**Path existence** checks if relationships exist. Paths start with a direction (`incoming` or `outgoing`) followed by the edge type:
+
+```toml
+# Requirements that have at least one implementation pointing to them
+filter = "type:requirement AND exists(incoming.implements)"
+
+# Implementations that reference at least one requirement
+filter = "type:implementation AND exists(outgoing.implements)"
+```
+
+**Count expressions** compare the number of related nodes:
+
+```toml
+# Requirements with exactly one implementation
+filter = "type:requirement AND count(incoming.implements) == 1"
+
+# Requirements with more than 3 implementations (might need splitting?)
+filter = "type:requirement AND count(incoming.implements) > 3"
+
+# Implementations that cover multiple requirements
+filter = "type:implementation AND count(outgoing.implements) >= 2"
+```
+
+Supported comparison operators: `==`, `!=`, `<`, `<=`, `>`, `>=`
+
+**Quantifiers** check conditions on related nodes using `any()` or `all()`:
+
+```toml
+# Requirements where at least one implementation is a test
+filter = "type:requirement AND incoming.implements.any(type:test)"
+
+# Requirements where ALL implementations are tests (fully tested, no prod code)
+filter = "type:requirement AND incoming.implements.all(type:test)"
+```
+
+**Path chaining** traverses multiple relationships:
+
+```toml
+# Find requirements that have implementations which themselves have tests
+filter = "type:requirement AND exists(incoming.implements.incoming.tests)"
+
+# Requirements where all implementations have at least one test
+filter = "type:requirement AND incoming.implements.all(exists(incoming.tests))"
+```
+
+#### Grouping Results
+
+You can group query results by a relationship path:
 
 ```bash
-$ glassware
-> - All requirements implemented
-> - All code attributed
+# Group implementations by the requirement they implement
+$ glassware query impls --group-by outgoing.implements
+
+# Group tests by the implementation they test
+$ glassware query tests --group-by outgoing.tests
 ```
 
-Okay great, we've got a first version of this working, now we want to bring a collaborator on board and it would be nice if they could understand the basic structure of the todo list without reading the code. Let's add a specification, to do this we first modify README.md
+The `--group-mode` option controls how nodes matching multiple groups are handled:
+- `unique` (default): Each node appears in only one group
+- `duplicate`: Nodes can appear in multiple groups if they match multiple keys
 
+## Commands
 
-```markdown
-# Taskalot
+### `glassware init`
 
-Taskalot is a task tracking tool which:
+Creates a `glassware.toml` configuration file with sensible defaults.
 
-* Manages a JSON file containing todo list items <requirement id=1 needs="specification"/>
-* Presents a simple command line interface for managing items <requirement id=2 />
-```
+### `glassware query <name>`
 
-Now we run glassware:
+Runs a named query from your configuration. Options:
+- `--format text|json`: Output format (default: text)
+- `--group-by <path>`: Group results by a relationship path
+- `--group-mode unique|duplicate`: How to handle items matching multiple groups
+
+### `glassware diff <query> [--from <commit>] [--to <commit>]`
+
+Shows changes to annotations matching a query between git commits. Useful for code review to see which requirements were affected by changes.
 
 ```bash
-$ glassware
-> - All requirements implemented
-> - One requirements needs specification
+$ glassware diff impls --from HEAD~5
 ```
 
-Now, later in the markdown file we write this:
+### `glassware show <id>`
+
+Shows details of a specific annotation as JSON.
+
+## Annotation Syntax
+
+### Markdown
+
+Use self-closing HTML-style tags:
 
 ```markdown
-## Todo List File Schema
-<specification for=requirement.1 />
-
-The todo list file is formatted according to this JSON schema:
-
-~~~json
-{
-    "type": "object",
-    "properties": {
-        "tasks": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "task": { "type": "string" },
-                    "done": { "type": "boolean" }
-                }
-            }
-        }
-    }
-}
-~~~
+This is a requirement <glassware type="requirement" id="my-req" />
 ```
 
-Running glassware again reports that everything is specified.
+### TypeScript/JavaScript
 
+Use single-line comments:
 
+```typescript
+// glassware[type=implementation, id=my-impl, requirements=my-req]
+function myFunction() { ... }
+```
+
+For multi-line regions:
+
+```typescript
+// glassware-begin[type=implementation, id=my-impl, requirements=my-req]
+// ... multiple lines of code ...
+// glassware-end[my-impl]
+```
+
+### Attributes
+
+- `type`: The node type (must be in `node_types` config)
+- `id`: A unique identifier for this annotation
+- Additional attributes as defined by your edge types (e.g., `requirements`)
+
+Multiple references can be comma-separated: `requirements=req-1,req-2,req-3`
 
 ## How Glassware works
 
@@ -193,29 +331,4 @@ The example above used a common workflow where there is a document that contains
 * Which requirements don't have implementations (source code which is related to them)
 * What code doesn't have requirements that cover them
 
-Different projects will have different workflows, some might follow this structure of having a README that contains requirements that are linked to their implementations, but they might also require that every implementation have a test. Glassware understands a codebase as a graph database, with policies about the relations on the graph expressed in a configuration file.
-
-
-
-
-## Thoughts
-
-This is a scratch space of things I'm thinking about.
-
-### Possible workflows
-
-* Write requirement, immediately write code, code is also specification
-* write requirement, write code, then write specification
-* Write requierment, write specification, write code
-* Write requirement, write experimental code, write specification, write actual code
-
-What about docs?
-
-* Write doocumentation, write requirement ..
-* Write requirement and code, then write docs
-
-What about RFCs?
-
-* Write RFC, write docs, write code, write tests
-
-etc. 
+Different projects will have different workflows, some might follow this structure of having a README that contains requirements that are linked to their implementations, but they might also require that every implementation have a test. Glassware understands a codebase as a graph database, with policies about the relations on the graph expressed in the configuration file.

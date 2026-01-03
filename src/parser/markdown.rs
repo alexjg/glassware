@@ -340,7 +340,6 @@ fn find_glassware_tag_in_children(
                         end_column,
                     },
                     attributes,
-                    requirements: Vec::new(),
                 }));
             }
         }
@@ -383,7 +382,6 @@ fn find_glassware_tag_in_children(
                         end_column,
                     },
                     attributes,
-                    requirements: Vec::new(),
                 }));
             }
         }

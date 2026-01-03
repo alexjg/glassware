@@ -48,7 +48,6 @@ pub fn parse_typescript_file(path: &Path) -> Result<Vec<Annotation>, ParserError
 struct Region {
     id: AnnotationId,
     node_type: NodeType,
-    requirements: Vec<AnnotationId>,
     attributes: HashMap<String, Vec<String>>,
     start_line: usize,
     start_column: usize,
@@ -73,8 +72,7 @@ fn extract_annotations_from_comments(
         // Check for glassware-begin
         if let Some(captures) = begin_pattern.captures(line) {
             let attrs_str = captures.get(1).unwrap().as_str();
-            let (node_type, id, requirements, attributes) =
-                parse_attributes(path, line_num, attrs_str)?;
+            let (node_type, id, attributes) = parse_attributes(path, line_num, attrs_str)?;
 
             // Check for duplicate ID
             if open_regions.contains_key(&id) {
@@ -96,7 +94,6 @@ fn extract_annotations_from_comments(
                 Region {
                     id,
                     node_type,
-                    requirements,
                     attributes,
                     start_line: line_num,
                     start_column,
@@ -129,7 +126,6 @@ fn extract_annotations_from_comments(
                         end_column: end_column,
                     },
                     attributes: region.attributes,
-                    requirements: region.requirements,
                 });
             } else {
                 return Err(ParserError::ParseError {
@@ -145,8 +141,7 @@ fn extract_annotations_from_comments(
         // Check for single-line annotation
         else if let Some(captures) = single_pattern.captures(line) {
             let attrs_str = captures.get(1).unwrap().as_str();
-            let (node_type, id, requirements, attributes) =
-                parse_attributes(path, line_num, attrs_str)?;
+            let (node_type, id, attributes) = parse_attributes(path, line_num, attrs_str)?;
 
             // Try to find the next statement/declaration after this line
             let (start_line, end_line, start_column, end_column) =
@@ -163,7 +158,6 @@ fn extract_annotations_from_comments(
                     end_column,
                 },
                 attributes,
-                requirements,
             });
         }
     }
@@ -238,7 +232,7 @@ fn get_column_number(source_text: &str, offset: usize) -> usize {
 }
 
 /// Parse the attributes from a glassware annotation.
-/// Returns (type, id, requirements, other_attributes)
+/// Returns (type, id, attributes)
 ///
 /// The format is: key=value, key=value, ...
 /// Attributes are separated by ", " (comma + space).
@@ -248,18 +242,9 @@ fn parse_attributes(
     file: &Path,
     line_num: usize,
     attrs_str: &str,
-) -> Result<
-    (
-        NodeType,
-        AnnotationId,
-        Vec<AnnotationId>,
-        HashMap<String, Vec<String>>,
-    ),
-    ParserError,
-> {
+) -> Result<(NodeType, AnnotationId, HashMap<String, Vec<String>>), ParserError> {
     let mut node_type: Option<NodeType> = None;
     let mut id: Option<AnnotationId> = None;
-    let mut requirements = Vec::new();
     let mut attributes = HashMap::new();
 
     // Split by ", " (comma followed by space) to separate attribute pairs
@@ -293,21 +278,8 @@ fn parse_attributes(
                         }
                     })?);
                 }
-                "requirements" => {
-                    // Requirements are comma-separated (without spaces between items)
-                    // Example: requirements=req1,req2,req3
-                    requirements = value
-                        .split(',')
-                        .map(|s| {
-                            AnnotationId::from_str(s).map_err(|_| ParserError::InvalidId {
-                                file: file.display().to_string(),
-                                line: line_num,
-                            })
-                        })
-                        .collect::<Result<Vec<_>, _>>()?;
-                }
                 _ => {
-                    // For other attributes, split by comma to create a Vec<String>
+                    // For all other attributes (including requirements), split by comma
                     let values: Vec<String> = value
                         .split(',')
                         .map(|s| s.trim().to_string())
@@ -329,5 +301,5 @@ fn parse_attributes(
         line: line_num,
     })?;
 
-    Ok((node_type, id, requirements, attributes))
+    Ok((node_type, id, attributes))
 }

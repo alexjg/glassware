@@ -111,27 +111,42 @@ pub fn extract_commit_to_temp(commitish: &str, project_root: &Path) -> Result<Te
     }
 }
 
-/// Get the unified diff between a commit and the working tree.
+/// Get the unified diff from a commit to another commit or the working tree.
+///
+/// If `to_commit` is `None`, diffs against the working tree.
+/// If `to_commit` is `Some(commit)`, diffs between the two commits.
 ///
 /// Returns the raw unified diff output from `git diff`.
-pub fn get_unified_diff(commitish: &str, project_root: &Path) -> Result<String, GitError> {
-    // First validate the commitish
-    validate_commitish(commitish, project_root)?;
+pub fn get_unified_diff(
+    from_commit: &str,
+    to_commit: Option<&str>,
+    project_root: &Path,
+) -> Result<String, GitError> {
+    // Validate the from commit
+    validate_commitish(from_commit, project_root)?;
 
-    // Run git diff to get unified diff output
-    let output = Command::new("git")
-        .arg("diff")
-        .arg(commitish)
-        .arg("--unified=3")
-        .current_dir(project_root)
-        .output()
-        .map_err(|e| {
-            if e.kind() == std::io::ErrorKind::NotFound {
-                GitError::GitNotFound
-            } else {
-                GitError::IoError(e)
-            }
-        })?;
+    // Validate the to commit if provided
+    if let Some(to) = to_commit {
+        validate_commitish(to, project_root)?;
+    }
+
+    // Build git diff command
+    let mut cmd = Command::new("git");
+    cmd.arg("diff").arg(from_commit);
+
+    if let Some(to) = to_commit {
+        cmd.arg(to);
+    }
+
+    cmd.arg("--unified=3").current_dir(project_root);
+
+    let output = cmd.output().map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            GitError::GitNotFound
+        } else {
+            GitError::IoError(e)
+        }
+    })?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
