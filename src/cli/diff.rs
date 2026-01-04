@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::annotation::{Annotation, AnnotationId};
+use crate::annotation::{Annotation, NodeReference};
 use crate::cli::{CliGroupMode, OutputFormat};
 use crate::config::Config;
 use crate::filter::evaluate_path;
@@ -87,7 +87,7 @@ pub fn run_diff_command(
     // Build "from" graph (always from a commit)
     let from_temp = git::extract_commit_to_temp(from_commit, root)?;
     let from_root = from_temp.path();
-    let from_annotations = scan_all_files(from_root)?;
+    let from_annotations = scan_all_files(from_root, config)?;
     let _from_graph = Graph::build(from_annotations, config)?;
 
     // Build "to" graph (either from a commit or working tree)
@@ -98,7 +98,7 @@ pub fn run_diff_command(
     } else {
         root
     };
-    let to_annotations = scan_all_files(to_root)?;
+    let to_annotations = scan_all_files(to_root, config)?;
     let to_graph = Graph::build(to_annotations, config)?;
 
     // Get matched nodes from "to" graph (we show changes TO these nodes)
@@ -171,8 +171,8 @@ fn map_hunks_to_nodes<'a>(
         file_to_annotations.entry(rel_path).or_default().push(ann);
     }
 
-    // Collect changes per annotation
-    let mut annotation_hunks: HashMap<&AnnotationId, Vec<DiffHunk>> = HashMap::new();
+    // Collect changes per annotation (keyed by NodeReference for graph lookup)
+    let mut annotation_hunks: HashMap<NodeReference, Vec<DiffHunk>> = HashMap::new();
     let mut orphaned: Vec<OrphanedChange> = Vec::new();
 
     for file_diff in file_diffs {
@@ -194,7 +194,7 @@ fn map_hunks_to_nodes<'a>(
 
                     if ranges_overlap(hunk_start, hunk_end, ann_start, ann_end) {
                         annotation_hunks
-                            .entry(&ann.id)
+                            .entry(ann.node_reference())
                             .or_default()
                             .push(hunk.clone());
                         matched_any = true;
@@ -227,7 +227,7 @@ fn map_hunks_to_nodes<'a>(
     let node_changes: Vec<NodeChange<'a>> = matched
         .iter()
         .filter_map(|ann| {
-            annotation_hunks.get(&ann.id).map(|hunks| NodeChange {
+            annotation_hunks.get(&ann.node_reference()).map(|hunks| NodeChange {
                 annotation: ann,
                 hunks: hunks.clone(),
             })
@@ -283,9 +283,9 @@ fn group_changes<'a>(
         }
     };
 
-    let mut groups: HashMap<&AnnotationId, Vec<NodeChange<'a>>> = HashMap::new();
+    let mut groups: HashMap<NodeReference, Vec<NodeChange<'a>>> = HashMap::new();
     let mut ungrouped: Vec<NodeChange<'a>> = Vec::new();
-    let mut assigned: std::collections::HashSet<&AnnotationId> = std::collections::HashSet::new();
+    let mut assigned: std::collections::HashSet<NodeReference> = std::collections::HashSet::new();
 
     for change in changes {
         let group_keys = evaluate_path(&path, change.annotation, graph);
@@ -295,15 +295,15 @@ fn group_changes<'a>(
         } else {
             match mode {
                 GroupMode::Unique => {
-                    if !assigned.contains(&change.annotation.id) {
-                        let key_id = &group_keys[0].id;
-                        groups.entry(key_id).or_default().push(change.clone());
-                        assigned.insert(&change.annotation.id);
+                    if !assigned.contains(&change.annotation.node_reference()) {
+                        let key_ref = group_keys[0].node_reference();
+                        groups.entry(key_ref.clone()).or_default().push(change.clone());
+                        assigned.insert(change.annotation.node_reference());
                     }
                 }
                 GroupMode::Duplicate => {
                     for key in &group_keys {
-                        groups.entry(&key.id).or_default().push(change.clone());
+                        groups.entry(key.node_reference()).or_default().push(change.clone());
                     }
                 }
             }
@@ -313,19 +313,20 @@ fn group_changes<'a>(
     // Convert to GroupedChanges
     let mut result: Vec<GroupedChanges<'a>> = groups
         .into_iter()
-        .filter_map(|(key_id, changes)| {
-            graph.get_annotation(key_id).map(|key_ann| GroupedChanges {
-                key: Some(key_ann),
+        .filter_map(|(key_ref, changes)| {
+            let anns = graph.get_by_reference(&key_ref);
+            anns.first().map(|key_ann| GroupedChanges {
+                key: Some(*key_ann),
                 changes,
             })
         })
         .collect();
 
-    // Sort by key ID for consistent output
+    // Sort by key for consistent output
     result.sort_by(|a, b| {
-        let a_id = a.key.map(|k| k.id.to_string());
-        let b_id = b.key.map(|k| k.id.to_string());
-        a_id.cmp(&b_id)
+        let a_ref = a.key.map(|k| k.node_reference().to_source_string());
+        let b_ref = b.key.map(|k| k.node_reference().to_source_string());
+        a_ref.cmp(&b_ref)
     });
 
     // Add ungrouped at the end

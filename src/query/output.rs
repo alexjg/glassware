@@ -57,9 +57,9 @@ fn resolve_nodes<'a>(
     root: &Path,
 ) -> Vec<ResolvedNode<'a>> {
     result
-        .matched_ids
+        .matched_refs
         .iter()
-        .filter_map(|id| graph.get_annotation(id))
+        .flat_map(|node_ref| graph.get_by_reference(node_ref))
         .map(|ann| resolve_node(ann, root))
         .collect()
 }
@@ -187,7 +187,7 @@ fn format_as_json(query_name: &str, nodes: &[ResolvedNode]) -> String {
                 file: ann.location.file_path.display().to_string(),
                 line: ann.location.start_line,
                 text: node.text.clone(),
-                attributes: ann.attributes.clone(),
+                attributes: ann.attributes_as_strings(),
             }
         })
         .collect();
@@ -221,7 +221,7 @@ fn resolved_node_to_json(node: &ResolvedNode) -> NodeJson {
         file: ann.location.file_path.display().to_string(),
         line: ann.location.start_line,
         text: node.text.clone(),
-        attributes: ann.attributes.clone(),
+        attributes: ann.attributes_as_strings(),
     }
 }
 
@@ -236,7 +236,7 @@ pub(crate) fn format_grouped_query_results(
 ) -> Result<String, String> {
     let grouped = group_results(
         &result.query_name,
-        &result.matched_ids,
+        &result.matched_refs,
         group_by,
         graph,
         root,
@@ -429,15 +429,18 @@ fn truncate(s: &str, max_width: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::annotation::{AnnotationId, NodeType, SourceLocation};
+    use crate::annotation::{AnnotationId, IdAttribute, NodeReference, NodeType, SourceLocation, SourceSpan, SpannedValue};
     use std::path::PathBuf;
     use std::str::FromStr;
 
     fn make_annotation(id: &str, node_type: &str) -> Annotation {
-        Annotation {
-            id: AnnotationId::from_str(id).unwrap(),
-            node_type: NodeType::from_str(node_type).unwrap(),
-            location: SourceLocation {
+        Annotation::from_parsed(
+            SpannedValue::new(
+                IdAttribute::from_str(id).unwrap(),
+                SourceSpan::new(0, 0),
+            ),
+            NodeType::from_str(node_type).unwrap(),
+            SourceLocation {
                 // Use a path that definitely won't exist
                 file_path: PathBuf::from("nonexistent/fake/file.rs"),
                 start_line: 10,
@@ -445,7 +448,16 @@ mod tests {
                 start_column: 0,
                 end_column: 20,
             },
-            attributes: HashMap::new(),
+            HashMap::new(),
+            &crate::config::Config::default_config(),
+        ).unwrap()
+    }
+
+    fn make_node_ref(id: &str, node_type: &str) -> NodeReference {
+        NodeReference::Resolved {
+            node_type: NodeType::from_str(node_type).unwrap(),
+            description: None,
+            id: AnnotationId::from_str(id).unwrap(),
         }
     }
 
@@ -453,7 +465,7 @@ mod tests {
     fn test_empty_result_text() {
         let result = QueryResult {
             query_name: "test".to_string(),
-            matched_ids: vec![],
+            matched_refs: vec![],
         };
 
         let config = crate::config::Config::default_config();
@@ -471,7 +483,7 @@ mod tests {
 
         let result = QueryResult {
             query_name: "test".to_string(),
-            matched_ids: vec![AnnotationId::from_str("req-1").unwrap()],
+            matched_refs: vec![make_node_ref("req-1", "requirement")],
         };
 
         let output = format_query_results(&result, &graph, OutputFormat::Text, Path::new(""));
@@ -486,7 +498,7 @@ mod tests {
     fn test_empty_result_json() {
         let result = QueryResult {
             query_name: "test".to_string(),
-            matched_ids: vec![],
+            matched_refs: vec![],
         };
 
         let config = crate::config::Config::default_config();
@@ -509,7 +521,7 @@ mod tests {
 
         let result = QueryResult {
             query_name: "test".to_string(),
-            matched_ids: vec![AnnotationId::from_str("req-1").unwrap()],
+            matched_refs: vec![make_node_ref("req-1", "requirement")],
         };
 
         // Use empty path - text will be None since file doesn't exist

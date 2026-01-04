@@ -1,4 +1,4 @@
-use crate::annotation::Annotation;
+use crate::annotation::{Annotation, NodeReference};
 use crate::graph::Graph;
 use thiserror::Error;
 
@@ -52,6 +52,9 @@ impl FilterExpr {
 ///
 /// Returns a vector of all annotations reachable via this path.
 pub(crate) fn evaluate_path<'a>(path: &PathExpr, from: &'a Annotation, graph: &'a Graph) -> Vec<&'a Annotation> {
+    // Get the NodeReference for graph lookups
+    let from_ref = from.node_reference();
+
     // Get initial nodes based on direction
     let initial_nodes: Vec<&'a Annotation> = match path {
         PathExpr::Incoming { edge_type, .. } => {
@@ -61,8 +64,8 @@ pub(crate) fn evaluate_path<'a>(path: &PathExpr, from: &'a Annotation, graph: &'
                 .map(|edge_map| {
                     edge_map
                         .iter()
-                        .filter(|(_, target_ids)| target_ids.contains(&from.id))
-                        .filter_map(|(source_id, _)| graph.get_annotation(source_id))
+                        .filter(|(_, target_refs)| target_refs.contains(&from_ref))
+                        .flat_map(|(source_ref, _)| graph.get_by_reference(source_ref))
                         .collect()
                 })
                 .unwrap_or_default()
@@ -70,11 +73,11 @@ pub(crate) fn evaluate_path<'a>(path: &PathExpr, from: &'a Annotation, graph: &'
         PathExpr::Outgoing { edge_type, .. } => {
             // Get outgoing edges from the current node
             graph
-                .get_outgoing_edges(edge_type, &from.id)
-                .map(|target_ids| {
-                    target_ids
+                .get_outgoing_edges(edge_type, &from_ref)
+                .map(|target_refs| {
+                    target_refs
                         .iter()
-                        .filter_map(|target_id| graph.get_annotation(target_id))
+                        .flat_map(|target_ref| graph.get_by_reference(target_ref))
                         .collect()
                 })
                 .unwrap_or_default()
@@ -123,8 +126,11 @@ fn compare(left: usize, op: CompOp, right: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::annotation::{AnnotationId, AttributeName, NodeType, SourceLocation};
-    use crate::config::{Config, EdgeType};
+    use crate::annotation::{
+        AnnotationId, AttributeName, AttributeValue, IdAttribute, NodeType, SourceLocation,
+        SourceSpan, SpannedValue,
+    };
+    use crate::config::Config;
     use std::collections::HashMap;
     use std::path::PathBuf;
     use std::str::FromStr;
@@ -132,10 +138,16 @@ mod tests {
     fn make_annotation(
         id: &str,
         node_type: &str,
-        attributes: HashMap<String, Vec<String>>,
+        attributes: HashMap<AttributeName, AttributeValue>,
     ) -> Annotation {
         Annotation {
-            id: AnnotationId::from_str(id).unwrap(),
+            id: SpannedValue::new(
+                IdAttribute::Resolved {
+                    description: None,
+                    id: AnnotationId::from_str(id).unwrap(),
+                },
+                SourceSpan::new(0, id.len()),
+            ),
             node_type: NodeType::from_str(node_type).unwrap(),
             location: SourceLocation {
                 file_path: PathBuf::from("test.rs"),
@@ -146,6 +158,23 @@ mod tests {
             },
             attributes,
         }
+    }
+
+    fn make_ref_attr(refs: Vec<(&str, &str)>) -> AttributeValue {
+        AttributeValue::References(
+            refs.into_iter()
+                .map(|(id, node_type)| {
+                    SpannedValue::new(
+                        NodeReference::Resolved {
+                            node_type: NodeType::from_str(node_type).unwrap(),
+                            description: None,
+                            id: AnnotationId::from_str(id).unwrap(),
+                        },
+                        SourceSpan::new(0, id.len()),
+                    )
+                })
+                .collect(),
+        )
     }
 
     #[test]
@@ -168,7 +197,10 @@ mod tests {
         // Create a requirement and an implementation that implements it
         let req = make_annotation("req-1", "requirement", HashMap::new());
         let mut impl_attrs = HashMap::new();
-        impl_attrs.insert("requirements".to_string(), vec!["req-1".to_string()]);
+        impl_attrs.insert(
+            AttributeName::from_str("requirements").unwrap(),
+            make_ref_attr(vec![("req-1", "requirement")]),
+        );
         let impl_ann = make_annotation("impl-1", "implementation", impl_attrs);
 
         let graph = Graph::build(vec![req.clone(), impl_ann], &config).unwrap();
@@ -208,10 +240,16 @@ mod tests {
         // Create a requirement with 2 implementations
         let req = make_annotation("req-1", "requirement", HashMap::new());
         let mut impl1_attrs = HashMap::new();
-        impl1_attrs.insert("requirements".to_string(), vec!["req-1".to_string()]);
+        impl1_attrs.insert(
+            AttributeName::from_str("requirements").unwrap(),
+            make_ref_attr(vec![("req-1", "requirement")]),
+        );
         let impl1 = make_annotation("impl-1", "implementation", impl1_attrs);
         let mut impl2_attrs = HashMap::new();
-        impl2_attrs.insert("requirements".to_string(), vec!["req-1".to_string()]);
+        impl2_attrs.insert(
+            AttributeName::from_str("requirements").unwrap(),
+            make_ref_attr(vec![("req-1", "requirement")]),
+        );
         let impl2 = make_annotation("impl-2", "implementation", impl2_attrs);
 
         let graph = Graph::build(vec![req.clone(), impl1, impl2], &config).unwrap();
@@ -265,7 +303,10 @@ mod tests {
         // Create impl that points to requirement
         let req = make_annotation("req-1", "requirement", HashMap::new());
         let mut impl_attrs = HashMap::new();
-        impl_attrs.insert("requirements".to_string(), vec!["req-1".to_string()]);
+        impl_attrs.insert(
+            AttributeName::from_str("requirements").unwrap(),
+            make_ref_attr(vec![("req-1", "requirement")]),
+        );
         let impl_ann = make_annotation("impl-1", "implementation", impl_attrs);
 
         let graph = Graph::build(vec![req, impl_ann.clone()], &config).unwrap();
@@ -290,8 +331,8 @@ mod tests {
         let req2 = make_annotation("req-2", "requirement", HashMap::new());
         let mut impl_attrs = HashMap::new();
         impl_attrs.insert(
-            "requirements".to_string(),
-            vec!["req-1".to_string(), "req-2".to_string()],
+            AttributeName::from_str("requirements").unwrap(),
+            make_ref_attr(vec![("req-1", "requirement"), ("req-2", "requirement")]),
         );
         let impl_ann = make_annotation("impl-1", "implementation", impl_attrs);
 
@@ -316,7 +357,10 @@ mod tests {
         let req1 = make_annotation("req-1", "requirement", HashMap::new());
         let req2 = make_annotation("req-2", "requirement", HashMap::new());
         let mut impl_attrs = HashMap::new();
-        impl_attrs.insert("requirements".to_string(), vec!["req-1".to_string()]);
+        impl_attrs.insert(
+            AttributeName::from_str("requirements").unwrap(),
+            make_ref_attr(vec![("req-1", "requirement")]),
+        );
         let impl_ann = make_annotation("impl-1", "implementation", impl_attrs);
 
         let graph = Graph::build(vec![req1.clone(), req2, impl_ann], &config).unwrap();
@@ -330,7 +374,7 @@ mod tests {
         };
         let results = evaluate_path(&path, &req1, &graph);
         assert_eq!(results.len(), 1);
-        assert_eq!(results[0].id.to_string(), "impl-1");
+        assert_eq!(results[0].annotation_id().unwrap().to_string(), "impl-1");
     }
 
     #[test]
@@ -366,12 +410,18 @@ mod tests {
         };
 
         // Create: test-1 -> impl-1 -> req-1
-        let req1 = make_annotation("req-1", "requirement", std::collections::HashMap::new());
-        let mut impl_attrs = std::collections::HashMap::new();
-        impl_attrs.insert("requirements".to_string(), vec!["req-1".to_string()]);
+        let req1 = make_annotation("req-1", "requirement", HashMap::new());
+        let mut impl_attrs = HashMap::new();
+        impl_attrs.insert(
+            AttributeName::from_str("requirements").unwrap(),
+            make_ref_attr(vec![("req-1", "requirement")]),
+        );
         let impl1 = make_annotation("impl-1", "implementation", impl_attrs);
-        let mut test_attrs = std::collections::HashMap::new();
-        test_attrs.insert("test_targets".to_string(), vec!["impl-1".to_string()]);
+        let mut test_attrs = HashMap::new();
+        test_attrs.insert(
+            AttributeName::from_str("test_targets").unwrap(),
+            make_ref_attr(vec![("impl-1", "implementation")]),
+        );
         let test1 = make_annotation("test-1", "test", test_attrs);
 
         let graph = Graph::build(vec![req1.clone(), impl1, test1], &config).unwrap();
@@ -390,7 +440,7 @@ mod tests {
 
         let results = evaluate_path(&path, &req1, &graph);
         assert_eq!(results.len(), 1, "Should find one test through 2-hop path");
-        assert_eq!(results[0].id.to_string(), "test-1");
+        assert_eq!(results[0].annotation_id().unwrap().to_string(), "test-1");
     }
 
     #[test]
@@ -427,13 +477,22 @@ mod tests {
             queries: std::collections::HashMap::new(),
         };
 
-        let req1 = make_annotation("req-1", "requirement", std::collections::HashMap::new());
-        let mut impl1_attrs = std::collections::HashMap::new();
-        impl1_attrs.insert("requirements".to_string(), vec!["req-1".to_string()]);
+        let req1 = make_annotation("req-1", "requirement", HashMap::new());
+        let mut impl1_attrs = HashMap::new();
+        impl1_attrs.insert(
+            AttributeName::from_str("requirements").unwrap(),
+            make_ref_attr(vec![("req-1", "requirement")]),
+        );
         let impl1 = make_annotation("impl-1", "implementation", impl1_attrs);
-        let mut impl2_attrs = std::collections::HashMap::new();
-        impl2_attrs.insert("dependencies".to_string(), vec!["impl-1".to_string()]);
-        impl2_attrs.insert("requirements".to_string(), vec!["req-1".to_string()]);
+        let mut impl2_attrs = HashMap::new();
+        impl2_attrs.insert(
+            AttributeName::from_str("dependencies").unwrap(),
+            make_ref_attr(vec![("impl-1", "implementation")]),
+        );
+        impl2_attrs.insert(
+            AttributeName::from_str("requirements").unwrap(),
+            make_ref_attr(vec![("req-1", "requirement")]),
+        );
         let impl2 = make_annotation("impl-2", "implementation", impl2_attrs);
 
         let graph = Graph::build(vec![req1.clone(), impl1, impl2.clone()], &config).unwrap();
@@ -453,6 +512,6 @@ mod tests {
 
         let results = evaluate_path(&path, &req1, &graph);
         assert_eq!(results.len(), 1, "Should find impl-2 through constrained 2-hop path");
-        assert_eq!(results[0].id.to_string(), "impl-2");
+        assert_eq!(results[0].annotation_id().unwrap().to_string(), "impl-2");
     }
 }

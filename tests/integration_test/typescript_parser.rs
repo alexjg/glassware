@@ -230,7 +230,10 @@ fn test_typescript_unmatched_end() {
 }
 
 #[test]
-fn test_error_on_missing_requirement_reference() {
+fn test_tolerant_graph_with_missing_requirement_reference() {
+    // With tolerant graph building, missing references are collected as issues
+    // rather than causing a failure. The query still runs successfully.
+    // A future `glassware check` command could report these issues.
     TestProject::new()
         .with_file(
             "src/orphan.ts",
@@ -240,8 +243,25 @@ fn test_error_on_missing_requirement_reference() {
         "#,
         )
         .run_glassware()
+        .assert_success()
+        .assert_stdout_contains("No results");
+}
+
+#[test]
+fn test_typescript_invalid_reference_value() {
+    // Edge attribute values must be valid AnnotationIds.
+    // IDs with spaces or special characters should cause an error.
+    TestProject::new()
+        .with_file(
+            "src/bad.ts",
+            r#"
+            // glassware[type="implementation", id="impl-bad", requirements="invalid id!"]
+            function badRef() {}
+        "#,
+        )
+        .run_glassware()
         .assert_failure()
-        .assert_stderr_contains("non-existent-req");
+        .assert_stderr_contains("Invalid reference");
 }
 
 #[test]

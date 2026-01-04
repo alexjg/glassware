@@ -17,7 +17,7 @@ Glassware is conceptually simple. It scans all the source code in a directory id
 What exactly is "source code" and how are annotations within source code identified? Different languages have different conventions and syntax structures, so Glassware has adapters for each different language that it understands. A JavaScript adapter for example, will see text like this:
 
 ```javascript
-// glassware[type=implementation, id=<some id>, requirements=1]
+// glassware[type="implementation", id="<some id>", requirements="requirement-1"]
 function doTheThing() {
     console.log("we're doing it")
 }

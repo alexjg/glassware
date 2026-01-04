@@ -10,7 +10,7 @@ use std::path::Path;
 
 use thiserror::Error;
 
-use crate::annotation::{Annotation, AnnotationId};
+use crate::annotation::{Annotation, NodeReference};
 use crate::config::Config;
 use crate::graph::Graph;
 
@@ -37,8 +37,8 @@ pub(crate) fn resolve_node<'a>(annotation: &'a Annotation, root: &Path) -> Resol
 pub(crate) struct QueryResult {
     /// Name of the query that was executed.
     pub query_name: String,
-    /// IDs of annotations that matched the filter.
-    pub matched_ids: Vec<AnnotationId>,
+    /// NodeReferences of annotations that matched the filter.
+    pub matched_refs: Vec<NodeReference>,
 }
 
 /// Errors that can occur during query execution.
@@ -73,22 +73,25 @@ pub(crate) fn execute_query(
 
     // Get all annotations and filter them
     let all_annotations = graph.all_annotations();
-    let matched: Vec<AnnotationId> = all_annotations
+    let matched: Vec<NodeReference> = all_annotations
         .iter()
         .filter(|ann| query.filter.matches(ann, graph))
-        .map(|ann| ann.id.clone())
+        .map(|ann| ann.node_reference())
         .collect();
 
     Ok(QueryResult {
         query_name: query_name.to_string(),
-        matched_ids: matched,
+        matched_refs: matched,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::annotation::{Annotation, AnnotationId, NodeType, SourceLocation};
+    use crate::annotation::{
+        Annotation, AnnotationId, AttributeName, AttributeValue, IdAttribute, NodeType,
+        SourceLocation, SourceSpan, SpannedValue,
+    };
     use crate::config::Config;
     use std::collections::HashMap;
     use std::path::PathBuf;
@@ -97,10 +100,16 @@ mod tests {
     fn make_annotation(
         id: &str,
         node_type: &str,
-        attributes: HashMap<String, Vec<String>>,
+        attributes: HashMap<AttributeName, AttributeValue>,
     ) -> Annotation {
         Annotation {
-            id: AnnotationId::from_str(id).unwrap(),
+            id: SpannedValue::new(
+                IdAttribute::Resolved {
+                    description: None,
+                    id: AnnotationId::from_str(id).unwrap(),
+                },
+                SourceSpan::new(0, id.len()),
+            ),
             node_type: NodeType::from_str(node_type).unwrap(),
             location: SourceLocation {
                 file_path: PathBuf::from("test.rs"),
@@ -111,6 +120,23 @@ mod tests {
             },
             attributes,
         }
+    }
+
+    fn make_ref_attr(refs: Vec<(&str, &str)>) -> AttributeValue {
+        AttributeValue::References(
+            refs.into_iter()
+                .map(|(id, node_type)| {
+                    SpannedValue::new(
+                        NodeReference::Resolved {
+                            node_type: NodeType::from_str(node_type).unwrap(),
+                            description: None,
+                            id: AnnotationId::from_str(id).unwrap(),
+                        },
+                        SourceSpan::new(0, id.len()),
+                    )
+                })
+                .collect(),
+        )
     }
 
     #[test]
@@ -139,7 +165,7 @@ mod tests {
         let result = execute_query("unmet-requirements", &config, &graph).unwrap();
 
         assert_eq!(result.query_name, "unmet-requirements");
-        assert_eq!(result.matched_ids.len(), 2);
+        assert_eq!(result.matched_refs.len(), 2);
     }
 
     #[test]
@@ -148,7 +174,10 @@ mod tests {
 
         let req1 = make_annotation("req-1", "requirement", HashMap::new());
         let mut impl_attrs = HashMap::new();
-        impl_attrs.insert("requirements".to_string(), vec!["req-1".to_string()]);
+        impl_attrs.insert(
+            AttributeName::from_str("requirements").unwrap(),
+            make_ref_attr(vec![("req-1", "requirement")]),
+        );
         let impl1 = make_annotation("impl-1", "implementation", impl_attrs);
 
         let graph = Graph::build(vec![req1, impl1], &config).unwrap();
@@ -156,7 +185,7 @@ mod tests {
         // "unmet-requirements" query should match no requirements since req-1 has an implementation
         let result = execute_query("unmet-requirements", &config, &graph).unwrap();
 
-        assert_eq!(result.matched_ids.len(), 0);
+        assert_eq!(result.matched_refs.len(), 0);
     }
 
     #[test]
@@ -171,8 +200,8 @@ mod tests {
         // "impls" query filters for type:implementation
         let result = execute_query("impls", &config, &graph).unwrap();
 
-        assert_eq!(result.matched_ids.len(), 1);
-        assert_eq!(result.matched_ids[0].to_string(), "impl-1");
+        assert_eq!(result.matched_refs.len(), 1);
+        assert_eq!(result.matched_refs[0].id().unwrap().to_string(), "impl-1");
     }
 
     #[test]
@@ -182,7 +211,10 @@ mod tests {
         let req1 = make_annotation("req-1", "requirement", HashMap::new());
         let req2 = make_annotation("req-2", "requirement", HashMap::new());
         let mut impl_attrs = HashMap::new();
-        impl_attrs.insert("requirements".to_string(), vec!["req-1".to_string()]);
+        impl_attrs.insert(
+            AttributeName::from_str("requirements").unwrap(),
+            make_ref_attr(vec![("req-1", "requirement")]),
+        );
         let impl1 = make_annotation("impl-1", "implementation", impl_attrs);
 
         let graph = Graph::build(vec![req1, req2, impl1], &config).unwrap();
@@ -191,7 +223,7 @@ mod tests {
         // Only req-2 should match
         let result = execute_query("unmet-requirements", &config, &graph).unwrap();
 
-        assert_eq!(result.matched_ids.len(), 1);
-        assert_eq!(result.matched_ids[0].to_string(), "req-2");
+        assert_eq!(result.matched_refs.len(), 1);
+        assert_eq!(result.matched_refs[0].id().unwrap().to_string(), "req-2");
     }
 }

@@ -55,7 +55,8 @@ fn test_show_command_implementation() {
     assert_eq!(json["id"], "impl-x");
     assert_eq!(json["type"], "implementation");
     // Requirements should be in attributes, not a separate field
-    assert_eq!(json["attributes"]["requirements"][0], "req-x");
+    // NodeReference format is "requirement--<id>"
+    assert_eq!(json["attributes"]["requirements"][0], "requirement--req-x");
     assert!(json["location"]["file_path"]
         .as_str()
         .unwrap()

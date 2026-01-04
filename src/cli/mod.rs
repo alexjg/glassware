@@ -1,4 +1,5 @@
 pub mod diff;
+pub mod wire_up;
 
 use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use std::path::Path;
@@ -90,6 +91,22 @@ pub enum Commands {
         #[arg(long, value_enum, default_value = "unique")]
         group_mode: CliGroupMode,
     },
+    /// Wire up WIP annotation IDs and references
+    #[command(name = "wire-up-annotations")]
+    WireUp {
+        /// Show what would be changed without modifying files
+        #[arg(long)]
+        dry_run: bool,
+        /// Enable interactive prompts for ambiguous references (auto-detected from TTY by default)
+        #[arg(long, conflicts_with = "no_interactive")]
+        interactive: bool,
+        /// Disable interactive prompts (fail on ambiguous references)
+        #[arg(long, conflicts_with = "interactive")]
+        no_interactive: bool,
+        /// Output format (text or json)
+        #[arg(long, value_enum, default_value = "text")]
+        format: OutputFormat,
+    },
 }
 
 /// Run the init command: create a glassware.toml file.
@@ -150,6 +167,25 @@ pub fn run_command(root: &Path, config: &Config, command: Option<Commands>) -> a
             group_by,
             group_mode,
         }) => run_query_command(root, config, &name, format, group_by.as_deref(), group_mode),
+        Some(Commands::WireUp {
+            dry_run,
+            interactive,
+            no_interactive,
+            format,
+        }) => {
+            // Determine effective interactive mode:
+            // - --interactive forces interactive mode
+            // - --no-interactive forces non-interactive mode
+            // - Default: auto-detect from TTY
+            let effective_interactive = if interactive {
+                true
+            } else if no_interactive {
+                false
+            } else {
+                wire_up::is_interactive()
+            };
+            wire_up::run_wire_up_command(root, config, dry_run, effective_interactive, format)
+        }
         None => {
             // No subcommand provided - print help
             Cli::command().print_help()?;
@@ -161,7 +197,7 @@ pub fn run_command(root: &Path, config: &Config, command: Option<Commands>) -> a
 
 /// Run the show command: output a specific annotation as JSON.
 pub fn run_show_command(root: &Path, config: &Config, id: &str) -> anyhow::Result<i32> {
-    let annotations = scan_all_files(root)?;
+    let annotations = scan_all_files(root, config)?;
     let graph = Graph::build(annotations, config)?;
     let id = match id.parse() {
         Ok(aid) => aid,
@@ -191,7 +227,7 @@ fn run_query_command(
     group_by_flag: Option<&str>,
     group_mode: CliGroupMode,
 ) -> anyhow::Result<i32> {
-    let annotations = scan_all_files(root)?;
+    let annotations = scan_all_files(root, config)?;
     let graph = Graph::build(annotations, config)?;
 
     match execute_query(query_name, config, &graph) {

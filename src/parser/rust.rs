@@ -1,19 +1,81 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::str::FromStr;
+use std::sync::LazyLock;
 
 use proc_macro2::Span;
 use regex::Regex;
 use syn::spanned::Spanned;
 
-use crate::annotation::{Annotation, AnnotationId, NodeType, SourceLocation};
+use crate::annotation::{Annotation, IdAttribute, NodeType, SourceLocation, SourceSpan, SpannedValue};
+use crate::config::Config;
 use crate::parser::ParserError;
+
+// Shared regex patterns for glassware annotations
+static SINGLE_PATTERN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"//\s*glassware\[([^\]]+)\]").expect("Invalid regex pattern"));
+static BEGIN_PATTERN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"//\s*glassware-begin\[([^\]]+)\]").expect("Invalid regex pattern"));
+static END_PATTERN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"//\s*glassware-end\[([^\]]+)\]").expect("Invalid regex pattern"));
+static DOC_COMMENT_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"///\s*glassware\[|//!\s*glassware\[|///\s*glassware-begin\[|//!\s*glassware-begin\[")
+        .expect("Invalid regex pattern")
+});
+
+/// Iterator that yields lines with their line numbers and byte offsets.
+struct LinesWithOffsets<'a> {
+    lines: std::str::Lines<'a>,
+    start_line: usize,
+    base_offset: usize,
+    current_offset: usize,
+    line_idx: usize,
+}
+
+impl<'a> LinesWithOffsets<'a> {
+    fn new(text: &'a str, start_line: usize, base_offset: usize) -> Self {
+        Self {
+            lines: text.lines(),
+            start_line,
+            base_offset,
+            current_offset: 0,
+            line_idx: 0,
+        }
+    }
+}
+
+impl<'a> Iterator for LinesWithOffsets<'a> {
+    /// Returns (line_num (1-indexed), line content, line byte offset)
+    type Item = (usize, &'a str, usize);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let line = self.lines.next()?;
+        let line_num = self.start_line + self.line_idx + 1;
+        let line_byte_offset = self.base_offset + self.current_offset;
+
+        self.current_offset += line.len() + 1; // +1 for newline
+        self.line_idx += 1;
+
+        Some((line_num, line, line_byte_offset))
+    }
+}
+
+/// Extract attribute string and its byte offset from a regex capture.
+fn extract_attrs_with_offset<'a>(
+    captures: &regex::Captures<'a>,
+    line_byte_offset: usize,
+) -> (&'a str, usize) {
+    let attrs_match = captures.get(1).unwrap();
+    let attrs_str = attrs_match.as_str();
+    let attrs_byte_offset = line_byte_offset + attrs_match.start();
+    (attrs_str, attrs_byte_offset)
+}
 
 /// Parse a Rust file for glassware annotations.
 ///
 /// Parses the Rust file to an AST using syn and extracts glassware comments
 /// from the gaps between items using span byte ranges.
-pub fn parse_rust_file(path: &Path) -> Result<Vec<Annotation>, ParserError> {
+pub fn parse_rust_file(path: &Path, config: &Config) -> Result<Vec<Annotation>, ParserError> {
     let source = std::fs::read_to_string(path)?;
 
     let file = syn::parse_file(&source).map_err(|e| ParserError::ParseError {
@@ -22,7 +84,7 @@ pub fn parse_rust_file(path: &Path) -> Result<Vec<Annotation>, ParserError> {
     })?;
 
     let mut annotations = Vec::new();
-    let mut open_regions: HashMap<AnnotationId, Region> = HashMap::new();
+    let mut open_regions: HashMap<IdAttribute, Region> = HashMap::new();
 
     // Process top-level items
     process_items(
@@ -33,15 +95,16 @@ pub fn parse_rust_file(path: &Path) -> Result<Vec<Annotation>, ParserError> {
         source.len(),
         &mut annotations,
         &mut open_regions,
+        config,
     )?;
 
     // Check for unmatched glassware-begin
-    if let Some((id, region)) = open_regions.into_iter().next() {
+    if let Some((id_attr, region)) = open_regions.into_iter().next() {
         return Err(ParserError::ParseError {
             file: path.display().to_string(),
             message: format!(
                 "Unmatched glassware-begin for id '{}' at line {}",
-                id, region.start_line
+                id_attr.to_source_string(), region.start_line
             ),
         });
     }
@@ -52,9 +115,9 @@ pub fn parse_rust_file(path: &Path) -> Result<Vec<Annotation>, ParserError> {
 /// Represents a region being tracked for glassware-begin/end matching.
 #[derive(Debug)]
 struct Region {
-    id: AnnotationId,
+    id: SpannedValue<IdAttribute>,
     node_type: NodeType,
-    attributes: HashMap<String, Vec<String>>,
+    attributes: HashMap<String, Vec<SpannedValue<String>>>,
     start_line: usize,
     start_column: usize,
 }
@@ -68,7 +131,8 @@ fn process_items(
     mut cursor: usize,
     end_bound: usize,
     annotations: &mut Vec<Annotation>,
-    open_regions: &mut HashMap<AnnotationId, Region>,
+    open_regions: &mut HashMap<IdAttribute, Region>,
+    config: &Config,
 ) -> Result<(), ParserError> {
     for item in items {
         let item_span = item.span();
@@ -82,15 +146,17 @@ fn process_items(
             process_gap(
                 gap,
                 gap_start_line,
+                cursor, // byte offset where gap starts
                 path,
                 item_span,
                 annotations,
                 open_regions,
+                config,
             )?;
         }
 
         // Recursively process nested items
-        process_nested_items(source, path, item, annotations, open_regions)?;
+        process_nested_items(source, path, item, annotations, open_regions, config)?;
 
         cursor = item_end;
     }
@@ -102,7 +168,7 @@ fn process_items(
         let gap = &source[cursor..end_bound];
         let gap_start_line = byte_offset_to_line(source, cursor);
         // For trailing gap, we don't have a following item, so we can only process end markers
-        process_trailing_gap(gap, gap_start_line, path, annotations, open_regions)?;
+        process_trailing_gap(gap, gap_start_line, cursor, path, annotations, open_regions, config)?;
     }
 
     Ok(())
@@ -114,14 +180,15 @@ fn process_nested_items(
     path: &Path,
     item: &syn::Item,
     annotations: &mut Vec<Annotation>,
-    open_regions: &mut HashMap<AnnotationId, Region>,
+    open_regions: &mut HashMap<IdAttribute, Region>,
+    config: &Config,
 ) -> Result<(), ParserError> {
     match item {
         syn::Item::Impl(item_impl) => {
-            process_impl_items(source, path, item_impl, annotations, open_regions)?;
+            process_impl_items(source, path, item_impl, annotations, open_regions, config)?;
         }
         syn::Item::Trait(item_trait) => {
-            process_trait_items(source, path, item_trait, annotations, open_regions)?;
+            process_trait_items(source, path, item_trait, annotations, open_regions, config)?;
         }
         syn::Item::Mod(item_mod) => {
             if let Some((_, items)) = &item_mod.content {
@@ -129,11 +196,11 @@ fn process_nested_items(
                 let mod_span = item_mod.span();
                 let brace_start = find_brace_content_start(source, mod_span.byte_range().start);
                 let mod_end = mod_span.byte_range().end;
-                process_items(source, path, items, brace_start, mod_end, annotations, open_regions)?;
+                process_items(source, path, items, brace_start, mod_end, annotations, open_regions, config)?;
             }
         }
         syn::Item::ForeignMod(item_foreign) => {
-            process_foreign_items(source, path, item_foreign, annotations, open_regions)?;
+            process_foreign_items(source, path, item_foreign, annotations, open_regions, config)?;
         }
         _ => {}
     }
@@ -146,7 +213,8 @@ fn process_impl_items(
     path: &Path,
     item_impl: &syn::ItemImpl,
     annotations: &mut Vec<Annotation>,
-    open_regions: &mut HashMap<AnnotationId, Region>,
+    open_regions: &mut HashMap<IdAttribute, Region>,
+    config: &Config,
 ) -> Result<(), ParserError> {
     let brace_start = find_brace_content_start(source, item_impl.span().byte_range().start);
     let mut cursor = brace_start;
@@ -162,10 +230,12 @@ fn process_impl_items(
             process_gap(
                 gap,
                 gap_start_line,
+                cursor,
                 path,
                 item_span,
                 annotations,
                 open_regions,
+                config,
             )?;
         }
 
@@ -181,7 +251,8 @@ fn process_trait_items(
     path: &Path,
     item_trait: &syn::ItemTrait,
     annotations: &mut Vec<Annotation>,
-    open_regions: &mut HashMap<AnnotationId, Region>,
+    open_regions: &mut HashMap<IdAttribute, Region>,
+    config: &Config,
 ) -> Result<(), ParserError> {
     let brace_start = find_brace_content_start(source, item_trait.span().byte_range().start);
     let mut cursor = brace_start;
@@ -197,10 +268,12 @@ fn process_trait_items(
             process_gap(
                 gap,
                 gap_start_line,
+                cursor,
                 path,
                 item_span,
                 annotations,
                 open_regions,
+                config,
             )?;
         }
 
@@ -216,7 +289,8 @@ fn process_foreign_items(
     path: &Path,
     item_foreign: &syn::ItemForeignMod,
     annotations: &mut Vec<Annotation>,
-    open_regions: &mut HashMap<AnnotationId, Region>,
+    open_regions: &mut HashMap<IdAttribute, Region>,
+    config: &Config,
 ) -> Result<(), ParserError> {
     let brace_start = find_brace_content_start(source, item_foreign.span().byte_range().start);
     let mut cursor = brace_start;
@@ -232,10 +306,12 @@ fn process_foreign_items(
             process_gap(
                 gap,
                 gap_start_line,
+                cursor,
                 path,
                 item_span,
                 annotations,
                 open_regions,
+                config,
             )?;
         }
 
@@ -258,26 +334,16 @@ fn find_brace_content_start(source: &str, start: usize) -> usize {
 fn process_gap(
     gap: &str,
     gap_start_line: usize,
+    gap_byte_offset: usize,
     path: &Path,
     following_item_span: Span,
     annotations: &mut Vec<Annotation>,
-    open_regions: &mut HashMap<AnnotationId, Region>,
+    open_regions: &mut HashMap<IdAttribute, Region>,
+    config: &Config,
 ) -> Result<(), ParserError> {
-    let single_pattern =
-        Regex::new(r"//\s*glassware\[([^\]]+)\]").expect("Invalid regex pattern");
-    let begin_pattern =
-        Regex::new(r"//\s*glassware-begin\[([^\]]+)\]").expect("Invalid regex pattern");
-    let end_pattern =
-        Regex::new(r"//\s*glassware-end\[([^\]]+)\]").expect("Invalid regex pattern");
-    let doc_comment_pattern =
-        Regex::new(r"///\s*glassware\[|//!\s*glassware\[|///\s*glassware-begin\[|//!\s*glassware-begin\[")
-            .expect("Invalid regex pattern");
-
-    for (line_idx, line) in gap.lines().enumerate() {
-        let line_num = gap_start_line + line_idx + 1; // 1-indexed
-
+    for (line_num, line, line_byte_offset) in LinesWithOffsets::new(gap, gap_start_line, gap_byte_offset) {
         // Check for doc comment annotations (warning)
-        if doc_comment_pattern.is_match(line) {
+        if DOC_COMMENT_PATTERN.is_match(line) {
             tracing::warn!(
                 "{}:{}: glassware annotation found in doc comment - use // instead of /// or //!",
                 path.display(),
@@ -287,25 +353,26 @@ fn process_gap(
         }
 
         // Check for glassware-begin
-        if let Some(captures) = begin_pattern.captures(line) {
-            let attrs_str = captures.get(1).unwrap().as_str();
+        if let Some(captures) = BEGIN_PATTERN.captures(line) {
+            let (attrs_str, attrs_byte_offset) = extract_attrs_with_offset(&captures, line_byte_offset);
             let (node_type, id, attributes) =
-                parse_quoted_attributes(path, line_num, attrs_str)?;
+                parse_quoted_attributes(path, line_num, attrs_str, attrs_byte_offset)?;
 
-            if open_regions.contains_key(&id) {
+            if open_regions.contains_key(&id.value) {
                 return Err(ParserError::ParseError {
                     file: path.display().to_string(),
                     message: format!(
                         "Duplicate glassware-begin with id '{}' at line {}",
-                        id, line_num
+                        id.value.to_source_string(), line_num
                     ),
                 });
             }
 
             let start_column = line.find("//").unwrap_or(0);
 
+            let id_key = id.value.clone();
             open_regions.insert(
-                id.clone(),
+                id_key,
                 Region {
                     id,
                     node_type,
@@ -316,50 +383,46 @@ fn process_gap(
             );
         }
         // Check for glassware-end
-        else if let Some(captures) = end_pattern.captures(line) {
+        else if let Some(captures) = END_PATTERN.captures(line) {
             let end_attrs = captures.get(1).unwrap().as_str();
-            let end_id = parse_end_id(path, line_num, end_attrs)?;
+            let (end_id_str, end_id) = parse_end_id(path, line_num, end_attrs)?;
 
             if let Some(region) = open_regions.remove(&end_id) {
                 let end_column =
                     line.find("//").unwrap_or(0) + line[line.find("//").unwrap_or(0)..].len();
 
-                annotations.push(Annotation {
-                    id: region.id,
-                    node_type: region.node_type,
-                    location: SourceLocation {
+                annotations.push(Annotation::from_parsed(
+                    region.id,
+                    region.node_type,
+                    SourceLocation {
                         file_path: path.to_path_buf(),
                         start_line: region.start_line,
                         end_line: line_num,
                         start_column: region.start_column,
                         end_column,
                     },
-                    attributes: region.attributes,
-                });
+                    region.attributes,
+                    config,
+                )?);
             } else {
                 return Err(ParserError::ParseError {
                     file: path.display().to_string(),
                     message: format!(
                         "glassware-end[id=\"{}\"] at line {} has no matching glassware-begin",
-                        end_id, line_num
+                        end_id_str, line_num
                     ),
                 });
             }
         }
         // Check for single-line annotation
-        else if let Some(captures) = single_pattern.captures(line) {
-            let attrs_str = captures.get(1).unwrap().as_str();
+        else if let Some(captures) = SINGLE_PATTERN.captures(line) {
+            let (attrs_str, attrs_byte_offset) = extract_attrs_with_offset(&captures, line_byte_offset);
             let (node_type, id, attributes) =
-                parse_quoted_attributes(path, line_num, attrs_str)?;
+                parse_quoted_attributes(path, line_num, attrs_str, attrs_byte_offset)?;
 
             let location = span_to_location(following_item_span, path);
 
-            annotations.push(Annotation {
-                id,
-                node_type,
-                location,
-                attributes,
-            });
+            annotations.push(Annotation::from_parsed(id, node_type, location, attributes, config)?);
         }
     }
 
@@ -370,51 +433,47 @@ fn process_gap(
 fn process_trailing_gap(
     gap: &str,
     gap_start_line: usize,
+    gap_byte_offset: usize,
     path: &Path,
     annotations: &mut Vec<Annotation>,
-    open_regions: &mut HashMap<AnnotationId, Region>,
+    open_regions: &mut HashMap<IdAttribute, Region>,
+    config: &Config,
 ) -> Result<(), ParserError> {
-    let single_pattern =
-        Regex::new(r"//\s*glassware\[([^\]]+)\]").expect("Invalid regex pattern");
-    let end_pattern =
-        Regex::new(r"//\s*glassware-end\[([^\]]+)\]").expect("Invalid regex pattern");
-
-    for (line_idx, line) in gap.lines().enumerate() {
-        let line_num = gap_start_line + line_idx + 1;
-
+    for (line_num, line, _line_byte_offset) in LinesWithOffsets::new(gap, gap_start_line, gap_byte_offset) {
         // Check for glassware-end
-        if let Some(captures) = end_pattern.captures(line) {
+        if let Some(captures) = END_PATTERN.captures(line) {
             let end_attrs = captures.get(1).unwrap().as_str();
-            let end_id = parse_end_id(path, line_num, end_attrs)?;
+            let (end_id_str, end_id) = parse_end_id(path, line_num, end_attrs)?;
 
             if let Some(region) = open_regions.remove(&end_id) {
                 let end_column =
                     line.find("//").unwrap_or(0) + line[line.find("//").unwrap_or(0)..].len();
 
-                annotations.push(Annotation {
-                    id: region.id,
-                    node_type: region.node_type,
-                    location: SourceLocation {
+                annotations.push(Annotation::from_parsed(
+                    region.id,
+                    region.node_type,
+                    SourceLocation {
                         file_path: path.to_path_buf(),
                         start_line: region.start_line,
                         end_line: line_num,
                         start_column: region.start_column,
                         end_column,
                     },
-                    attributes: region.attributes,
-                });
+                    region.attributes,
+                    config,
+                )?);
             } else {
                 return Err(ParserError::ParseError {
                     file: path.display().to_string(),
                     message: format!(
                         "glassware-end[id=\"{}\"] at line {} has no matching glassware-begin",
-                        end_id, line_num
+                        end_id_str, line_num
                     ),
                 });
             }
         }
         // Single-line annotation without following item is an error
-        else if single_pattern.is_match(line) {
+        else if SINGLE_PATTERN.is_match(line) {
             return Err(ParserError::AnnotationWithoutStatement {
                 file: path.display().to_string(),
                 line: line_num,
@@ -449,48 +508,67 @@ fn byte_offset_to_line(source: &str, offset: usize) -> usize {
 
 /// Parse the ID from a glassware-end tag.
 /// Supports both `id="value"` and bare `value` formats.
-fn parse_end_id(path: &Path, line_num: usize, attrs: &str) -> Result<AnnotationId, ParserError> {
+/// Returns (raw_id_str, IdAttribute) for error messages and lookup.
+fn parse_end_id(path: &Path, line_num: usize, attrs: &str) -> Result<(String, IdAttribute), ParserError> {
     let attrs = attrs.trim();
 
     // Try parsing as id="value"
-    if let Some(id_str) = attrs.strip_prefix("id=") {
-        let id_str = id_str.trim().trim_matches('"');
-        return AnnotationId::from_str(id_str).map_err(|_| ParserError::InvalidId {
-            file: path.display().to_string(),
-            line: line_num,
-        });
-    }
+    let id_str = if let Some(id_str) = attrs.strip_prefix("id=") {
+        id_str.trim().trim_matches('"')
+    } else {
+        // Try parsing as bare value (for backwards compatibility)
+        attrs.trim_matches('"')
+    };
 
-    // Try parsing as bare value (for backwards compatibility)
-    AnnotationId::from_str(attrs.trim_matches('"')).map_err(|_| ParserError::InvalidId {
+    let id_attr = IdAttribute::parse(id_str).map_err(|e| ParserError::InvalidId {
         file: path.display().to_string(),
         line: line_num,
-    })
+        details: e.to_string(),
+    })?;
+
+    Ok((id_str.to_string(), id_attr))
 }
 
 /// Parse quoted attributes from a glassware annotation.
 /// Format: key="value", key="value", ...
+///
+/// `base_offset` is the byte offset in the source file where `attrs_str` starts.
 fn parse_quoted_attributes(
     file: &Path,
     line_num: usize,
     attrs_str: &str,
-) -> Result<(NodeType, AnnotationId, HashMap<String, Vec<String>>), ParserError> {
+    base_offset: usize,
+) -> Result<(NodeType, SpannedValue<IdAttribute>, HashMap<String, Vec<SpannedValue<String>>>), ParserError> {
     let mut node_type: Option<NodeType> = None;
-    let mut id: Option<AnnotationId> = None;
-    let mut attributes = HashMap::new();
+    let mut id: Option<SpannedValue<IdAttribute>> = None;
+    let mut attributes: HashMap<String, Vec<SpannedValue<String>>> = HashMap::new();
+
+    // Track position within attrs_str for calculating spans
+    let mut current_pos = 0;
 
     // Split by ", " to separate key-value pairs
     for part in attrs_str.split(", ") {
+        // Find where this part starts in the original string
+        let part_start = attrs_str[current_pos..].find(part).unwrap_or(0) + current_pos;
+        current_pos = part_start + part.len();
+
         let part = part.trim();
         if part.is_empty() {
             continue;
         }
 
         // Split by = to get key and value
-        if let Some((key, value)) = part.split_once('=') {
+        if let Some((key, value_with_quotes)) = part.split_once('=') {
             let key = key.trim();
+            let value_trimmed = value_with_quotes.trim();
             // Remove surrounding quotes from value
-            let value = value.trim().trim_matches('"');
+            let value = value_trimmed.trim_matches('"');
+
+            // Calculate the offset where the value content starts (after opening quote)
+            let key_offset_in_part = part.find(key).unwrap_or(0);
+            let eq_offset = part[key_offset_in_part..].find('=').unwrap_or(0) + key_offset_in_part;
+            let quote_offset = part[eq_offset..].find('"').unwrap_or(0) + eq_offset;
+            let value_start_in_attrs = part_start + quote_offset + 1; // +1 to skip the quote
 
             match key {
                 "type" => {
@@ -503,20 +581,40 @@ fn parse_quoted_attributes(
                         .map(Some)?;
                 }
                 "id" => {
-                    id = Some(AnnotationId::from_str(value).map_err(|_| {
-                        ParserError::InvalidId {
-                            file: file.display().to_string(),
-                            line: line_num,
-                        }
-                    })?);
+                    // Parse the id value as IdAttribute
+                    let abs_start = base_offset + value_start_in_attrs;
+                    let abs_end = abs_start + value.len();
+                    let id_attr = IdAttribute::parse(value).map_err(|e| ParserError::InvalidId {
+                        file: file.display().to_string(),
+                        line: line_num,
+                        details: e.to_string(),
+                    })?;
+                    id = Some(SpannedValue::new(id_attr, SourceSpan::new(abs_start, abs_end)));
                 }
                 _ => {
                     // Split comma-separated values within quotes
-                    let values: Vec<String> = value
-                        .split(',')
-                        .map(|s| s.trim().to_string())
-                        .filter(|s| !s.is_empty())
-                        .collect();
+                    let mut values = Vec::new();
+                    let mut value_pos = 0;
+
+                    for item in value.split(',') {
+                        // Find where this item starts in value
+                        let item_start = value[value_pos..].find(item).unwrap_or(0) + value_pos;
+                        let item_trimmed = item.trim();
+
+                        if !item_trimmed.is_empty() {
+                            // Calculate absolute offset for this value
+                            let abs_start = base_offset + value_start_in_attrs + item_start;
+                            let abs_end = abs_start + item.len();
+
+                            values.push(SpannedValue::new(
+                                item_trimmed.to_string(),
+                                SourceSpan::new(abs_start, abs_end),
+                            ));
+                        }
+
+                        value_pos = item_start + item.len();
+                    }
+
                     attributes.insert(key.to_string(), values);
                 }
             }

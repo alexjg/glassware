@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::annotation::AnnotationId;
+use crate::annotation::NodeReference;
 use crate::filter::{evaluate_path, parse_path};
 use crate::graph::Graph;
 
@@ -58,7 +58,7 @@ pub(super) struct GroupedResult<'a> {
 /// then collects nodes into groups keyed by those annotations.
 pub(crate) fn group_results<'a>(
     query_name: &str,
-    matched_ids: &[AnnotationId],
+    matched_refs: &[NodeReference],
     group_by: &str,
     graph: &'a Graph,
     root: &Path,
@@ -67,15 +67,16 @@ pub(crate) fn group_results<'a>(
     // Parse the group_by path expression
     let path = parse_path(group_by).map_err(|e| format!("Invalid group_by path: {}", e))?;
 
-    // Build groups: map from group key ID to list of member nodes
-    let mut groups_map: HashMap<AnnotationId, Vec<ResolvedNode<'a>>> = HashMap::new();
+    // Build groups: map from group key NodeReference to list of member nodes
+    let mut groups_map: HashMap<NodeReference, Vec<ResolvedNode<'a>>> = HashMap::new();
     let mut ungrouped: Vec<ResolvedNode<'a>> = Vec::new();
 
     // Track which nodes have been assigned to a group (for unique mode)
-    let mut assigned: std::collections::HashSet<&AnnotationId> = std::collections::HashSet::new();
+    let mut assigned: std::collections::HashSet<NodeReference> = std::collections::HashSet::new();
 
-    for id in matched_ids {
-        let Some(annotation) = graph.get_annotation(id) else {
+    for node_ref in matched_refs {
+        let annotations = graph.get_by_reference(node_ref);
+        let Some(annotation) = annotations.first() else {
             continue;
         };
 
@@ -91,20 +92,20 @@ pub(crate) fn group_results<'a>(
             match mode {
                 GroupMode::Unique => {
                     // Add to first group only
-                    if !assigned.contains(&id) {
-                        let key_id = &group_keys[0].id;
+                    if !assigned.contains(node_ref) {
+                        let key_ref = group_keys[0].node_reference();
                         groups_map
-                            .entry(key_id.clone())
+                            .entry(key_ref)
                             .or_default()
                             .push(resolved);
-                        assigned.insert(id);
+                        assigned.insert(node_ref.clone());
                     }
                 }
                 GroupMode::Duplicate => {
                     // Add to all matching groups
                     for key in &group_keys {
                         groups_map
-                            .entry(key.id.clone())
+                            .entry(key.node_reference())
                             .or_default()
                             .push(resolve_node(annotation, root));
                     }
@@ -116,8 +117,9 @@ pub(crate) fn group_results<'a>(
     // Convert groups_map to Vec<Group>, resolving the key annotations
     let mut groups: Vec<Group<'a>> = groups_map
         .into_iter()
-        .filter_map(|(key_id, members)| {
-            let key_annotation = graph.get_annotation(&key_id)?;
+        .filter_map(|(key_ref, members)| {
+            let key_annotations = graph.get_by_reference(&key_ref);
+            let key_annotation = key_annotations.first()?;
             Some(Group {
                 key: Some(resolve_node(key_annotation, root)),
                 members,
@@ -125,11 +127,11 @@ pub(crate) fn group_results<'a>(
         })
         .collect();
 
-    // Sort groups by key ID for consistent output
+    // Sort groups by key for consistent output
     groups.sort_by(|a, b| {
-        let a_id = a.key.as_ref().map(|k| k.annotation.id.to_string());
-        let b_id = b.key.as_ref().map(|k| k.annotation.id.to_string());
-        a_id.cmp(&b_id)
+        let a_ref = a.key.as_ref().map(|k| k.annotation.node_reference().to_source_string());
+        let b_ref = b.key.as_ref().map(|k| k.annotation.node_reference().to_source_string());
+        a_ref.cmp(&b_ref)
     });
 
     // Add ungrouped bucket if there are any
@@ -149,17 +151,26 @@ pub(crate) fn group_results<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::annotation::{Annotation, AnnotationId, NodeType, SourceLocation};
+    use crate::annotation::{
+        Annotation, AnnotationId, AttributeName, AttributeValue, IdAttribute, NodeType,
+        SourceLocation, SourceSpan, SpannedValue,
+    };
     use crate::config::Config;
     use std::str::FromStr;
 
     fn make_annotation(
         id: &str,
         node_type: &str,
-        attributes: HashMap<String, Vec<String>>,
+        attributes: HashMap<AttributeName, AttributeValue>,
     ) -> Annotation {
         Annotation {
-            id: AnnotationId::from_str(id).unwrap(),
+            id: SpannedValue::new(
+                IdAttribute::Resolved {
+                    description: None,
+                    id: AnnotationId::from_str(id).unwrap(),
+                },
+                SourceSpan::new(0, id.len()),
+            ),
             node_type: NodeType::from_str(node_type).unwrap(),
             location: SourceLocation {
                 file_path: std::path::PathBuf::from("test.rs"),
@@ -169,6 +180,31 @@ mod tests {
                 end_column: 10,
             },
             attributes,
+        }
+    }
+
+    fn make_ref_attr(refs: Vec<(&str, &str)>) -> AttributeValue {
+        AttributeValue::References(
+            refs.into_iter()
+                .map(|(id, node_type)| {
+                    SpannedValue::new(
+                        NodeReference::Resolved {
+                            node_type: NodeType::from_str(node_type).unwrap(),
+                            description: None,
+                            id: AnnotationId::from_str(id).unwrap(),
+                        },
+                        SourceSpan::new(0, id.len()),
+                    )
+                })
+                .collect(),
+        )
+    }
+
+    fn make_node_ref(id: &str, node_type: &str) -> NodeReference {
+        NodeReference::Resolved {
+            node_type: NodeType::from_str(node_type).unwrap(),
+            description: None,
+            id: AnnotationId::from_str(id).unwrap(),
         }
     }
 
@@ -192,23 +228,29 @@ mod tests {
         let req2 = make_annotation("req-2", "requirement", HashMap::new());
 
         let mut impl1_attrs = HashMap::new();
-        impl1_attrs.insert("requirements".to_string(), vec!["req-1".to_string()]);
+        impl1_attrs.insert(
+            AttributeName::from_str("requirements").unwrap(),
+            make_ref_attr(vec![("req-1", "requirement")]),
+        );
         let impl1 = make_annotation("impl-1", "implementation", impl1_attrs);
 
         let mut impl2_attrs = HashMap::new();
-        impl2_attrs.insert("requirements".to_string(), vec!["req-2".to_string()]);
+        impl2_attrs.insert(
+            AttributeName::from_str("requirements").unwrap(),
+            make_ref_attr(vec![("req-2", "requirement")]),
+        );
         let impl2 = make_annotation("impl-2", "implementation", impl2_attrs);
 
         let graph = Graph::build(vec![req1, req2, impl1, impl2], &config).unwrap();
 
-        let matched_ids = vec![
-            AnnotationId::from_str("impl-1").unwrap(),
-            AnnotationId::from_str("impl-2").unwrap(),
+        let matched_refs = vec![
+            make_node_ref("impl-1", "implementation"),
+            make_node_ref("impl-2", "implementation"),
         ];
 
         let result = group_results(
             "impls",
-            &matched_ids,
+            &matched_refs,
             "outgoing.implements",
             &graph,
             Path::new(""),
@@ -225,12 +267,12 @@ mod tests {
             .find(|g| {
                 g.key
                     .as_ref()
-                    .map(|k| k.annotation.id.to_string() == "req-1")
+                    .map(|k| k.annotation.annotation_id().map(|id| id.to_string()) == Some("req-1".to_string()))
                     .unwrap_or(false)
             })
             .unwrap();
         assert_eq!(req1_group.members.len(), 1);
-        assert_eq!(req1_group.members[0].annotation.id.to_string(), "impl-1");
+        assert_eq!(req1_group.members[0].annotation.annotation_id().unwrap().to_string(), "impl-1");
 
         // Find the req-2 group
         let req2_group = result
@@ -239,12 +281,12 @@ mod tests {
             .find(|g| {
                 g.key
                     .as_ref()
-                    .map(|k| k.annotation.id.to_string() == "req-2")
+                    .map(|k| k.annotation.annotation_id().map(|id| id.to_string()) == Some("req-2".to_string()))
                     .unwrap_or(false)
             })
             .unwrap();
         assert_eq!(req2_group.members.len(), 1);
-        assert_eq!(req2_group.members[0].annotation.id.to_string(), "impl-2");
+        assert_eq!(req2_group.members[0].annotation.annotation_id().unwrap().to_string(), "impl-2");
     }
 
     #[test]
@@ -257,18 +299,18 @@ mod tests {
 
         let mut impl1_attrs = HashMap::new();
         impl1_attrs.insert(
-            "requirements".to_string(),
-            vec!["req-1".to_string(), "req-2".to_string()],
+            AttributeName::from_str("requirements").unwrap(),
+            make_ref_attr(vec![("req-1", "requirement"), ("req-2", "requirement")]),
         );
         let impl1 = make_annotation("impl-1", "implementation", impl1_attrs);
 
         let graph = Graph::build(vec![req1, req2, impl1], &config).unwrap();
 
-        let matched_ids = vec![AnnotationId::from_str("impl-1").unwrap()];
+        let matched_refs = vec![make_node_ref("impl-1", "implementation")];
 
         let result = group_results(
             "impls",
-            &matched_ids,
+            &matched_refs,
             "outgoing.implements",
             &graph,
             Path::new(""),
@@ -280,7 +322,7 @@ mod tests {
         assert_eq!(result.groups.len(), 2);
         for group in &result.groups {
             assert_eq!(group.members.len(), 1);
-            assert_eq!(group.members[0].annotation.id.to_string(), "impl-1");
+            assert_eq!(group.members[0].annotation.annotation_id().unwrap().to_string(), "impl-1");
         }
     }
 
@@ -294,18 +336,18 @@ mod tests {
 
         let mut impl1_attrs = HashMap::new();
         impl1_attrs.insert(
-            "requirements".to_string(),
-            vec!["req-1".to_string(), "req-2".to_string()],
+            AttributeName::from_str("requirements").unwrap(),
+            make_ref_attr(vec![("req-1", "requirement"), ("req-2", "requirement")]),
         );
         let impl1 = make_annotation("impl-1", "implementation", impl1_attrs);
 
         let graph = Graph::build(vec![req1, req2, impl1], &config).unwrap();
 
-        let matched_ids = vec![AnnotationId::from_str("impl-1").unwrap()];
+        let matched_refs = vec![make_node_ref("impl-1", "implementation")];
 
         let result = group_results(
             "impls",
-            &matched_ids,
+            &matched_refs,
             "outgoing.implements",
             &graph,
             Path::new(""),
@@ -327,11 +369,11 @@ mod tests {
 
         let graph = Graph::build(vec![impl1], &config).unwrap();
 
-        let matched_ids = vec![AnnotationId::from_str("impl-1").unwrap()];
+        let matched_refs = vec![make_node_ref("impl-1", "implementation")];
 
         let result = group_results(
             "impls",
-            &matched_ids,
+            &matched_refs,
             "outgoing.implements",
             &graph,
             Path::new(""),

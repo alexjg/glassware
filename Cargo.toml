@@ -27,4 +27,8 @@ proc-macro2 = { version = "1", features = ["span-locations"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.22", features = ["env-filter"] }
 
+# ID generation
+rand = "0.8"
+
 [dev-dependencies]
+rexpect = "0.5"
