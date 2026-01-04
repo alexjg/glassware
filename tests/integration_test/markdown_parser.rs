@@ -135,3 +135,20 @@ fn test_markdown_annotation_in_footnote() {
         .assert_file_contains("design/reqs.md");
 }
 
+#[test]
+fn test_annotations_in_code_blocks_are_ignored() {
+    TestProject::new()
+        .with_file(
+            "design/reqs.md",
+            r#"
+            # Requirements
+
+            ```markdown
+            This is a code block and should not be parsed.
+            <glassware type="requirement" id="req-codeblock" />
+            ```
+        "#,
+        )
+        .query_json("unmet-requirements")
+        .assert_count(0);
+}
