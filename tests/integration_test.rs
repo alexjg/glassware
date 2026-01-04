@@ -2868,3 +2868,38 @@ fn test_rust_cross_language_tracing() {
         .assert_success()
         .assert_stdout_contains("No results"); // All requirements implemented
 }
+
+#[test]
+fn test_annotations_inside_strings_are_not_parsed() {
+    // Reproduce an issue where annotations inside string literals inside a mod block
+    // were erroneously being parsed as real annotations.
+    //
+    // The bug: when processing items inside a `mod` block, the trailing gap check
+    // scanned from cursor to source.len() instead of to the mod's end position.
+    // This caused annotation patterns in strings OUTSIDE the mod to be parsed
+    // as if they were inside the mod.
+    //
+    // Without the fix, this test fails with:
+    // "Annotation at line N is not followed by a valid statement"
+    TestProject::new()
+        .with_file(
+            "src/test_file.rs",
+            r##"
+mod test_harness {
+    fn helper() {}
+}
+
+fn test_with_embedded_annotations() {
+    // This string contains what looks like an annotation, but shouldn't be parsed
+    let test_code = r#"
+        // glassware[type="implementation", id="fake-impl", requirements="fake-req"]
+        function notReal() {}
+    "#;
+    println!("{}", test_code);
+}
+"##,
+        )
+        .query_text("impls")
+        .assert_success()
+        .assert_stdout_contains("No results");
+}

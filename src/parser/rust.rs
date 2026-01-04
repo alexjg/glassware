@@ -30,6 +30,7 @@ pub fn parse_rust_file(path: &Path) -> Result<Vec<Annotation>, ParserError> {
         path,
         &file.items,
         0,
+        source.len(),
         &mut annotations,
         &mut open_regions,
     )?;
@@ -59,11 +60,13 @@ struct Region {
 }
 
 /// Process a list of items, extracting annotations from gaps between them.
+/// `end_bound` limits how far we scan for trailing content (use source.len() for top-level).
 fn process_items(
     source: &str,
     path: &Path,
     items: &[syn::Item],
     mut cursor: usize,
+    end_bound: usize,
     annotations: &mut Vec<Annotation>,
     open_regions: &mut HashMap<AnnotationId, Region>,
 ) -> Result<(), ParserError> {
@@ -92,9 +95,11 @@ fn process_items(
         cursor = item_end;
     }
 
-    // Process any remaining gap after the last item (for trailing glassware-end markers)
-    if cursor < source.len() {
-        let gap = &source[cursor..];
+    // Process any remaining gap after the last item (for trailing glassware-end markers).
+    // IMPORTANT: Use end_bound, not source.len() - for nested containers (mod, impl, etc.)
+    // we must not scan past the container's closing brace into unrelated code.
+    if cursor < end_bound {
+        let gap = &source[cursor..end_bound];
         let gap_start_line = byte_offset_to_line(source, cursor);
         // For trailing gap, we don't have a following item, so we can only process end markers
         process_trailing_gap(gap, gap_start_line, path, annotations, open_regions)?;
@@ -123,7 +128,8 @@ fn process_nested_items(
                 // Inline module - find the opening brace position
                 let mod_span = item_mod.span();
                 let brace_start = find_brace_content_start(source, mod_span.byte_range().start);
-                process_items(source, path, items, brace_start, annotations, open_regions)?;
+                let mod_end = mod_span.byte_range().end;
+                process_items(source, path, items, brace_start, mod_end, annotations, open_regions)?;
             }
         }
         syn::Item::ForeignMod(item_foreign) => {
