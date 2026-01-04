@@ -102,7 +102,17 @@ fn extract_annotations_from_comments(
         }
         // Check for glassware-end
         else if let Some(captures) = end_pattern.captures(line) {
-            let end_id_str = captures.get(1).unwrap().as_str();
+            let end_attrs = captures.get(1).unwrap().as_str().trim();
+
+            // Parse id="value" format
+            let end_id_str = end_attrs
+                .strip_prefix("id=")
+                .ok_or_else(|| ParserError::ParseError {
+                    file: path.display().to_string(),
+                    message: format!("glassware-end at line {} missing id attribute", line_num + 1),
+                })?
+                .trim()
+                .trim_matches('"');
 
             let end_id =
                 AnnotationId::from_str(end_id_str).map_err(|_| ParserError::InvalidId {
@@ -234,10 +244,10 @@ fn get_column_number(source_text: &str, offset: usize) -> usize {
 /// Parse the attributes from a glassware annotation.
 /// Returns (type, id, attributes)
 ///
-/// The format is: key=value, key=value, ...
+/// The format is: key="value", key="value", ...
 /// Attributes are separated by ", " (comma + space).
-/// All attribute values are split by comma into Vec<String> for consistency.
-/// Example: type=implementation, id=abc123, requirements=req1,req2,req3
+/// Values must be quoted.
+/// Example: type="implementation", id="abc123", requirements="req1,req2,req3"
 fn parse_attributes(
     file: &Path,
     line_num: usize,
@@ -248,7 +258,6 @@ fn parse_attributes(
     let mut attributes = HashMap::new();
 
     // Split by ", " (comma followed by space) to separate attribute pairs
-    // This allows values to contain commas (for lists like requirements)
     for part in attrs_str.split(", ") {
         let part = part.trim();
         if part.is_empty() {
@@ -259,6 +268,18 @@ fn parse_attributes(
         if let Some((key, value)) = part.split_once('=') {
             let key = key.trim();
             let value = value.trim();
+
+            // Values must be quoted
+            if !value.starts_with('"') || !value.ends_with('"') {
+                return Err(ParserError::ParseError {
+                    file: file.display().to_string(),
+                    message: format!(
+                        "Attribute '{}' at line {} must have a quoted value (e.g., {}=\"...\")",
+                        key, line_num + 1, key
+                    ),
+                });
+            }
+            let value = &value[1..value.len() - 1]; // Remove quotes
 
             match key {
                 "type" => {

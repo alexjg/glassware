@@ -997,7 +997,7 @@ fn test_implementation_links_to_requirement() {
         .with_typescript(
             "src/parser.ts",
             r#"
-            // glassware[type=implementation, id=impl-parse, requirements=req-parse]
+            // glassware[type="implementation", id="impl-parse", requirements="req-parse"]
             function parseFiles() {
                 return [];
             }
@@ -1042,7 +1042,7 @@ fn test_partial_implementation() {
         .with_typescript(
             "src/impl.ts",
             r#"
-            // glassware[type=implementation, id=impl-a, requirements=req-a]
+            // glassware[type="implementation", id="impl-a", requirements="req-a"]
             function implA() {}
         "#,
         )
@@ -1057,7 +1057,7 @@ fn test_error_on_missing_requirement_reference() {
         .with_typescript(
             "src/orphan.ts",
             r#"
-            // glassware[type=implementation, id=impl-orphan, requirements=non-existent-req]
+            // glassware[type="implementation", id="impl-orphan", requirements="non-existent-req"]
             function orphan() {}
         "#,
         )
@@ -1082,7 +1082,7 @@ fn test_multiple_requirements_comma_separated() {
         .with_typescript(
             "src/impl.ts",
             r#"
-            // glassware[type=implementation, id=impl-abc, requirements=req-a,req-b,req-c]
+            // glassware[type="implementation", id="impl-abc", requirements="req-a,req-b,req-c"]
             function implementAll() {
                 // Implements all three requirements
             }
@@ -1147,7 +1147,7 @@ fn test_typescript_annotation_on_function() {
         .with_typescript(
             "src/processor.ts",
             r#"
-            // glassware[type=implementation, id=impl-func, requirements=req-func]
+            // glassware[type="implementation", id="impl-func", requirements="req-func"]
             function processData(data: string): string {
                 return data.toUpperCase();
             }
@@ -1176,7 +1176,7 @@ fn test_typescript_annotation_on_class() {
         .with_typescript(
             "src/handler.ts",
             r#"
-            // glassware[type=implementation, id=impl-class, requirements=req-class]
+            // glassware[type="implementation", id="impl-class", requirements="req-class"]
             class Handler {
                 handle() {
                     console.log("handling");
@@ -1207,7 +1207,7 @@ fn test_typescript_annotation_on_variable() {
         .with_typescript(
             "src/config.ts",
             r#"
-            // glassware[type=implementation, id=impl-var, requirements=req-var]
+            // glassware[type="implementation", id="impl-var", requirements="req-var"]
             const config = {
                 debug: true,
                 port: 3000
@@ -1237,14 +1237,14 @@ fn test_typescript_multi_line_region() {
         .with_typescript(
             "src/logic.ts",
             r#"
-            // glassware-begin[type=implementation, id=impl-region, requirements=req-region]
+            // glassware-begin[type="implementation", id="impl-region", requirements="req-region"]
             if (condition) {
                 doSomething();
             } else {
                 doSomethingElse();
             }
             console.log("done");
-            // glassware-end[impl-region]
+            // glassware-end[id="impl-region"]
         "#,
         )
         .run_glassware()
@@ -1271,17 +1271,17 @@ fn test_typescript_multiple_regions() {
         .with_typescript(
             "src/multi.ts",
             r#"
-            // glassware-begin[type=implementation, id=impl-1, requirements=req-1]
+            // glassware-begin[type="implementation", id="impl-1", requirements="req-1"]
             function first() {
                 return 1;
             }
-            // glassware-end[impl-1]
+            // glassware-end[id="impl-1"]
 
-            // glassware-begin[type=implementation, id=impl-2, requirements=req-2]
+            // glassware-begin[type="implementation", id="impl-2", requirements="req-2"]
             function second() {
                 return 2;
             }
-            // glassware-end[impl-2]
+            // glassware-end[id="impl-2"]
         "#,
         )
         .run_glassware()
@@ -1295,7 +1295,7 @@ fn test_typescript_unmatched_begin() {
         .with_typescript(
             "src/bad.ts",
             r#"
-            // glassware-begin[type=implementation, id=impl-bad, requirements=req-bad]
+            // glassware-begin[type="implementation", id="impl-bad", requirements="req-bad"]
             function something() {}
             // Missing glassware-end
         "#,
@@ -1312,7 +1312,7 @@ fn test_typescript_unmatched_end() {
             "src/bad.ts",
             r#"
             function something() {}
-            // glassware-end[nonexistent-id]
+            // glassware-end[id="nonexistent-id"]
         "#,
         )
         .run_glassware()
@@ -1360,7 +1360,7 @@ fn test_show_command_implementation() {
         .with_typescript(
             "src/impl.ts",
             r#"
-            // glassware[type=implementation, id=impl-x, requirements=req-x]
+            // glassware[type="implementation", id="impl-x", requirements="req-x"]
             function doSomething() {
                 console.log("test");
             }
@@ -1403,7 +1403,7 @@ fn test_typescript_annotation_without_statement() {
             "src/bad.ts",
             r#"
             function validFunction() {}
-            // glassware[type=implementation, id=impl-orphan, requirements=req-1]
+            // glassware[type="implementation", id="impl-orphan", requirements="req-1"]
         "#,
         )
         .run_glassware()
@@ -1424,14 +1424,14 @@ fn test_typescript_overlapping_regions() {
         .with_typescript(
             "src/overlap.ts",
             r#"
-            // glassware-begin[type=implementation, id=impl-outer, requirements=req-overlap-1]
+            // glassware-begin[type="implementation", id="impl-outer", requirements="req-overlap-1"]
             function outerFunction() {
-                // glassware-begin[type=implementation, id=impl-inner, requirements=req-overlap-2]
+                // glassware-begin[type="implementation", id="impl-inner", requirements="req-overlap-2"]
                 const x = 1;
             }
-            // glassware-end[impl-outer]
+            // glassware-end[id="impl-outer"]
             const y = 2;
-            // glassware-end[impl-inner]
+            // glassware-end[id="impl-inner"]
         "#,
         )
         .run_glassware()
@@ -1451,7 +1451,7 @@ fn test_show_helpers() {
         .with_typescript(
             "src/impl.ts",
             r#"
-            // glassware[type=implementation, id=impl-helper, requirements=req-helper]
+            // glassware[type="implementation", id="impl-helper", requirements="req-helper"]
             function doWork() {
                 return 42;
             }
@@ -1547,7 +1547,7 @@ fn test_diff_no_changes() {
         .with_typescript(
             "src/auth.ts",
             r#"
-            // glassware[type=implementation, id=impl-1, requirements=req-1]
+            // glassware[type="implementation", id="impl-1", requirements="req-1"]
             function authenticate(user: string) {
                 return validateUser(user);
             }
@@ -1575,24 +1575,24 @@ fn test_diff_with_code_changes() {
         .with_typescript(
             "src/auth.ts",
             r#"
-            // glassware-begin[type=implementation, id=impl-1, requirements=req-1]
+            // glassware-begin[type="implementation", id="impl-1", requirements="req-1"]
             function authenticate(user: string) {
                 return validateUser(user);
             }
-            // glassware-end[impl-1]
+            // glassware-end[id="impl-1"]
         "#,
         )
         .commit("Initial implementation")
         .with_typescript(
             "src/auth.ts",
             r#"
-            // glassware-begin[type=implementation, id=impl-1, requirements=req-1]
+            // glassware-begin[type="implementation", id="impl-1", requirements="req-1"]
             function authenticate(user: string) {
                 const validated = validateUser(user);
                 logAuthAttempt(user);
                 return validated;
             }
-            // glassware-end[impl-1]
+            // glassware-end[id="impl-1"]
         "#,
         )
         .commit("Add logging to auth")
@@ -1620,44 +1620,44 @@ fn test_diff_grouped_by_requirement() {
         .with_typescript(
             "src/auth.ts",
             r#"
-            // glassware-begin[type=implementation, id=impl-auth, requirements=req-auth]
+            // glassware-begin[type="implementation", id="impl-auth", requirements="req-auth"]
             function authenticate(user: string) {
                 return validateUser(user);
             }
-            // glassware-end[impl-auth]
+            // glassware-end[id="impl-auth"]
         "#,
         )
         .with_typescript(
             "src/logger.ts",
             r#"
-            // glassware-begin[type=implementation, id=impl-log, requirements=req-log]
+            // glassware-begin[type="implementation", id="impl-log", requirements="req-log"]
             function log(message: string) {
                 console.log(message);
             }
-            // glassware-end[impl-log]
+            // glassware-end[id="impl-log"]
         "#,
         )
         .commit("Initial implementation")
         .with_typescript(
             "src/auth.ts",
             r#"
-            // glassware-begin[type=implementation, id=impl-auth, requirements=req-auth]
+            // glassware-begin[type="implementation", id="impl-auth", requirements="req-auth"]
             function authenticate(user: string) {
                 const result = validateUser(user);
                 return result;
             }
-            // glassware-end[impl-auth]
+            // glassware-end[id="impl-auth"]
         "#,
         )
         .with_typescript(
             "src/logger.ts",
             r#"
-            // glassware-begin[type=implementation, id=impl-log, requirements=req-log]
+            // glassware-begin[type="implementation", id="impl-log", requirements="req-log"]
             function log(message: string) {
                 const timestamp = new Date().toISOString();
                 console.log(`[${timestamp}] ${message}`);
             }
-            // glassware-end[impl-log]
+            // glassware-end[id="impl-log"]
         "#,
         )
         .commit("Update both modules")
@@ -1710,7 +1710,7 @@ fn test_diff_orphaned_changes() {
         .with_typescript(
             "src/auth.ts",
             r#"
-            // glassware[type=implementation, id=impl-1, requirements=req-1]
+            // glassware[type="implementation", id="impl-1", requirements="req-1"]
             function authenticate(user: string) {
                 return validateUser(user);
             }
@@ -1788,24 +1788,24 @@ fn test_diff_text_output() {
         .with_typescript(
             "src/auth.ts",
             r#"
-            // glassware-begin[type=implementation, id=impl-1, requirements=req-1]
+            // glassware-begin[type="implementation", id="impl-1", requirements="req-1"]
             function authenticate(user: string) {
                 return validateUser(user);
             }
-            // glassware-end[impl-1]
+            // glassware-end[id="impl-1"]
         "#,
         )
         .commit("Initial implementation")
         .with_typescript(
             "src/auth.ts",
             r#"
-            // glassware-begin[type=implementation, id=impl-1, requirements=req-1]
+            // glassware-begin[type="implementation", id="impl-1", requirements="req-1"]
             function authenticate(user: string) {
                 const validated = validateUser(user);
                 logAuthAttempt(user);
                 return validated;
             }
-            // glassware-end[impl-1]
+            // glassware-end[id="impl-1"]
         "#,
         )
         .commit("Add logging to auth")
@@ -1841,14 +1841,14 @@ fn test_files_in_nested_directories() {
         .with_typescript(
             "lib/auth.ts",
             r#"
-            // glassware[type=implementation, id=impl-1, requirements=req-2]
+            // glassware[type="implementation", id="impl-1", requirements="req-2"]
             function authenticate() {}
         "#,
         )
         .with_typescript(
             "packages/core/index.ts",
             r#"
-            // glassware[type=implementation, id=impl-2, requirements=req-1]
+            // glassware[type="implementation", id="impl-2", requirements="req-1"]
             export const version = "1.0.0";
         "#,
         )
@@ -1872,7 +1872,7 @@ fn test_gitignore_excludes_directory() {
         .with_typescript(
             "src/app.ts",
             r#"
-            // glassware[type=implementation, id=impl-1, requirements=req-1]
+            // glassware[type="implementation", id="impl-1", requirements="req-1"]
             function main() {}
         "#,
         )
@@ -1911,14 +1911,14 @@ fn test_gitignore_excludes_specific_files() {
         .with_typescript(
             "src/app.ts",
             r#"
-            // glassware[type=implementation, id=impl-1, requirements=req-1]
+            // glassware[type="implementation", id="impl-1", requirements="req-1"]
             function main() {}
         "#,
         )
         .with_typescript(
             "src/experimental.draft.ts",
             r#"
-            // glassware[type=implementation, id=impl-draft, requirements=req-draft]
+            // glassware[type="implementation", id="impl-draft", requirements="req-draft"]
             function experimental() {}
         "#,
         )
@@ -1944,7 +1944,7 @@ fn test_nested_gitignore_files() {
         .with_typescript(
             "packages/app.ts",
             r#"
-            // glassware[type=implementation, id=impl-1, requirements=req-1]
+            // glassware[type="implementation", id="impl-1", requirements="req-1"]
             function main() {}
         "#,
         )
@@ -1952,7 +1952,7 @@ fn test_nested_gitignore_files() {
             "packages/app.test.ts",
             r#"
             // This should be ignored by packages/.gitignore
-            // glassware[type=implementation, id=impl-test, requirements=req-2]
+            // glassware[type="implementation", id="impl-test", requirements="req-2"]
             function test() {}
         "#,
         )
@@ -1984,7 +1984,7 @@ fn test_respects_git_excluded_files() {
         .with_typescript(
             "another/path/code.ts",
             r#"
-            // glassware[type=implementation, id=impl-deep, requirements=req-deep]
+            // glassware[type="implementation", id="impl-deep", requirements="req-deep"]
             function deepCode() {}
         "#,
         )
@@ -2012,7 +2012,7 @@ fn test_query_unmet_text_output() {
         .with_typescript(
             "src/impl.ts",
             r#"
-            // glassware[type=implementation, id=impl-1, requirements=req-1]
+            // glassware[type="implementation", id="impl-1", requirements="req-1"]
             function impl() {}
         "#,
         )
@@ -2040,7 +2040,7 @@ fn test_query_unmet_empty_text_output() {
         .with_typescript(
             "src/impl.ts",
             r#"
-            // glassware[type=implementation, id=impl-1, requirements=req-1]
+            // glassware[type="implementation", id="impl-1", requirements="req-1"]
             function impl() {}
         "#,
         )
@@ -2063,7 +2063,7 @@ fn test_query_impls_text_output() {
         .with_typescript(
             "src/impl.ts",
             r#"
-            // glassware[type=implementation, id=impl-1, requirements=req-1]
+            // glassware[type="implementation", id="impl-1", requirements="req-1"]
             function impl() {}
         "#,
         )
@@ -2088,7 +2088,7 @@ fn test_query_unmet_json_single_result() {
         .with_typescript(
             "src/impl.ts",
             r#"
-            // glassware[type=implementation, id=impl-1, requirements=req-1]
+            // glassware[type="implementation", id="impl-1", requirements="req-1"]
             function impl() {}
         "#,
         )
@@ -2114,7 +2114,7 @@ fn test_query_unmet_json_empty() {
         .with_typescript(
             "src/impl.ts",
             r#"
-            // glassware[type=implementation, id=impl-1, requirements=req-1]
+            // glassware[type="implementation", id="impl-1", requirements="req-1"]
             function impl() {}
         "#,
         )
@@ -2136,7 +2136,7 @@ fn test_query_impls_json() {
         .with_typescript(
             "src/impl.ts",
             r#"
-            // glassware[type=implementation, id=impl-1, requirements=req-1]
+            // glassware[type="implementation", id="impl-1", requirements="req-1"]
             function impl() {}
         "#,
         )
@@ -2182,7 +2182,7 @@ fn test_query_json_structure() {
         .with_typescript(
             "src/impl.ts",
             r#"
-            // glassware[type=implementation, id=impl-1, requirements=req-1]
+            // glassware[type="implementation", id="impl-1", requirements="req-1"]
             function impl() {}
         "#,
         )
@@ -2231,11 +2231,11 @@ fn test_query_json_text_multiline() {
         .with_typescript(
             "src/impl.ts",
             r#"
-            // glassware-begin[type=implementation, id=impl-multi, requirements=req-1]
+            // glassware-begin[type="implementation", id="impl-multi", requirements="req-1"]
             function doSomething() {
                 return true;
             }
-            // glassware-end[impl-multi]
+            // glassware-end[id="impl-multi"]
         "#,
         )
         .with_markdown(
@@ -2297,10 +2297,10 @@ fn test_query_grouped_by_cli_flag_json() {
         .with_typescript(
             "src/impl.ts",
             r#"
-            // glassware[type=implementation, id=impl-1, requirements=req-1]
+            // glassware[type="implementation", id="impl-1", requirements="req-1"]
             function impl1() {}
 
-            // glassware[type=implementation, id=impl-2, requirements=req-2]
+            // glassware[type="implementation", id="impl-2", requirements="req-2"]
             function impl2() {}
         "#,
         )
@@ -2329,7 +2329,7 @@ fn test_query_grouped_text_output() {
         .with_typescript(
             "src/impl.ts",
             r#"
-            // glassware[type=implementation, id=impl-1, requirements=req-1]
+            // glassware[type="implementation", id="impl-1", requirements="req-1"]
             function impl1() {}
         "#,
         )
@@ -2357,7 +2357,7 @@ fn test_query_grouped_mode_duplicate() {
         .with_typescript(
             "src/impl.ts",
             r#"
-            // glassware[type=implementation, id=impl-both, requirements=req-1,req-2]
+            // glassware[type="implementation", id="impl-both", requirements="req-1,req-2"]
             function implBoth() {}
         "#,
         )
@@ -2386,7 +2386,7 @@ fn test_query_grouped_mode_unique() {
         .with_typescript(
             "src/impl.ts",
             r#"
-            // glassware[type=implementation, id=impl-both, requirements=req-1,req-2]
+            // glassware[type="implementation", id="impl-both", requirements="req-1,req-2"]
             function implBoth() {}
         "#,
         )
@@ -2425,7 +2425,7 @@ fn test_query_grouped_from_config() {
         .with_typescript(
             "src/impl.ts",
             r#"
-            // glassware[type=implementation, id=impl-1, requirements=req-1]
+            // glassware[type="implementation", id="impl-1", requirements="req-1"]
             function impl1() {}
         "#,
         )
@@ -2464,7 +2464,7 @@ fn test_query_grouped_cli_overrides_config() {
         .with_typescript(
             "src/impl.ts",
             r#"
-            // glassware[type=implementation, id=impl-1, requirements=req-1]
+            // glassware[type="implementation", id="impl-1", requirements="req-1"]
             function impl1() {}
         "#,
         )
@@ -2490,7 +2490,7 @@ fn test_query_grouped_ungrouped_nodes() {
             "src/impl.ts",
             r#"
             // Implementation without any requirements (orphan)
-            // glassware[type=implementation, id=impl-orphan]
+            // glassware[type="implementation", id="impl-orphan"]
             function implOrphan() {}
         "#,
         )
@@ -2860,7 +2860,7 @@ fn test_rust_cross_language_tracing() {
         .with_typescript(
             "src/config.ts",
             r#"
-            // glassware[type=implementation, id=impl-config, requirements=req-config]
+            // glassware[type="implementation", id="impl-config", requirements="req-config"]
             const config = { debug: true };
         "#,
         )
