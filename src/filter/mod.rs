@@ -156,19 +156,27 @@ mod tests {
 
     #[test]
     fn test_integration_unmet_requirements_query() {
-        use crate::annotation::{AnnotationId, SourceLocation};
+        use crate::annotation::{
+            AnnotationId, AttributeName, AttributeValue, IdAttribute, NodeReference, SourceLocation,
+            SourceSpan, SpannedValue,
+        };
         use crate::config::Config;
         use std::collections::HashMap;
         use std::path::PathBuf;
 
-        // Create test annotations
         fn make_annotation(
             id: &str,
             node_type: &str,
-            attributes: HashMap<String, Vec<String>>,
+            attributes: HashMap<AttributeName, AttributeValue>,
         ) -> Annotation {
             Annotation {
-                id: AnnotationId::from_str(id).unwrap(),
+                id: SpannedValue::new(
+                    IdAttribute::Resolved {
+                        description: None,
+                        id: AnnotationId::from_str(id).unwrap(),
+                    },
+                    SourceSpan::new(0, id.len()),
+                ),
                 node_type: NodeType::from_str(node_type).unwrap(),
                 location: SourceLocation {
                     file_path: PathBuf::from("test.rs"),
@@ -181,17 +189,36 @@ mod tests {
             }
         }
 
+        fn make_ref_attr(refs: Vec<(&str, &str)>) -> AttributeValue {
+            AttributeValue::References(
+                refs.into_iter()
+                    .map(|(id, node_type)| {
+                        SpannedValue::new(
+                            NodeReference::Resolved {
+                                node_type: NodeType::from_str(node_type).unwrap(),
+                                description: None,
+                                id: AnnotationId::from_str(id).unwrap(),
+                            },
+                            SourceSpan::new(0, id.len()),
+                        )
+                    })
+                    .collect(),
+            )
+        }
+
         // Create requirements and implementations
         let req1 = make_annotation("req-1", "requirement", HashMap::new());
         let req2 = make_annotation("req-2", "requirement", HashMap::new());
         let mut impl_attrs = HashMap::new();
-        impl_attrs.insert("requirements".to_string(), vec!["req-2".to_string()]);
+        impl_attrs.insert(
+            AttributeName::from_str("requirements").unwrap(),
+            make_ref_attr(vec![("req-2", "requirement")]),
+        );
         let impl1 = make_annotation("impl-1", "implementation", impl_attrs);
 
         // Build graph
         let config = Config::default_config();
-        let graph =
-            Graph::build(vec![req1.clone(), req2.clone(), impl1], &config).unwrap();
+        let graph = Graph::build(vec![req1.clone(), req2.clone(), impl1], &config).unwrap();
 
         // Get the "unmet-requirements" query filter
         let unmet_filter = &config.queries["unmet-requirements"].filter;
@@ -207,7 +234,10 @@ mod tests {
 
     #[test]
     fn test_integration_parse_and_evaluate() {
-        use crate::annotation::{AnnotationId, SourceLocation};
+        use crate::annotation::{
+            AnnotationId, AttributeName, AttributeValue, IdAttribute, NodeReference, SourceLocation,
+            SourceSpan, SpannedValue,
+        };
         use crate::config::Config;
         use std::collections::HashMap;
         use std::path::PathBuf;
@@ -215,10 +245,16 @@ mod tests {
         fn make_annotation(
             id: &str,
             node_type: &str,
-            attributes: HashMap<String, Vec<String>>,
+            attributes: HashMap<AttributeName, AttributeValue>,
         ) -> Annotation {
             Annotation {
-                id: AnnotationId::from_str(id).unwrap(),
+                id: SpannedValue::new(
+                    IdAttribute::Resolved {
+                        description: None,
+                        id: AnnotationId::from_str(id).unwrap(),
+                    },
+                    SourceSpan::new(0, id.len()),
+                ),
                 node_type: NodeType::from_str(node_type).unwrap(),
                 location: SourceLocation {
                     file_path: PathBuf::from("test.rs"),
@@ -231,22 +267,41 @@ mod tests {
             }
         }
 
+        fn make_ref_attr(refs: Vec<(&str, &str)>) -> AttributeValue {
+            AttributeValue::References(
+                refs.into_iter()
+                    .map(|(id, node_type)| {
+                        SpannedValue::new(
+                            NodeReference::Resolved {
+                                node_type: NodeType::from_str(node_type).unwrap(),
+                                description: None,
+                                id: AnnotationId::from_str(id).unwrap(),
+                            },
+                            SourceSpan::new(0, id.len()),
+                        )
+                    })
+                    .collect(),
+            )
+        }
+
         // Create test data
         let req1 = make_annotation("req-1", "requirement", HashMap::new());
         let req2 = make_annotation("req-2", "requirement", HashMap::new());
         let mut impl1_attrs = HashMap::new();
-        impl1_attrs.insert("requirements".to_string(), vec!["req-1".to_string()]);
+        impl1_attrs.insert(
+            AttributeName::from_str("requirements").unwrap(),
+            make_ref_attr(vec![("req-1", "requirement")]),
+        );
         let impl1 = make_annotation("impl-1", "implementation", impl1_attrs);
         let mut impl2_attrs = HashMap::new();
-        impl2_attrs.insert("requirements".to_string(), vec!["req-1".to_string()]);
+        impl2_attrs.insert(
+            AttributeName::from_str("requirements").unwrap(),
+            make_ref_attr(vec![("req-1", "requirement")]),
+        );
         let impl2 = make_annotation("impl-2", "implementation", impl2_attrs);
 
         let config = Config::default_config();
-        let graph = Graph::build(
-            vec![req1.clone(), req2.clone(), impl1, impl2],
-            &config,
-        )
-        .unwrap();
+        let graph = Graph::build(vec![req1.clone(), req2.clone(), impl1, impl2], &config).unwrap();
 
         // Test: Parse and evaluate "type:requirement AND count(incoming.implements) > 1"
         let filter_str = "type:requirement AND count(incoming.implements) > 1";

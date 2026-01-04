@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 use crate::annotation::Annotation;
+use crate::config::Config;
 use crate::parser::markdown::parse_markdown_file;
 use crate::parser::rust::parse_rust_file;
 use crate::parser::typescript::parse_typescript_file;
@@ -28,7 +29,7 @@ pub fn find_project_root() -> Result<PathBuf, ProjectError> {
 
 /// Scan all markdown files recursively from the project root for annotations.
 /// Respects .gitignore rules.
-pub fn scan_markdown_files(root: &Path) -> anyhow::Result<Vec<Annotation>> {
+pub fn scan_markdown_files(root: &Path, config: &Config) -> anyhow::Result<Vec<Annotation>> {
     let mut annotations = Vec::new();
 
     for result in WalkBuilder::new(root)
@@ -42,7 +43,7 @@ pub fn scan_markdown_files(root: &Path) -> anyhow::Result<Vec<Annotation>> {
         // Only process .md files
         if let Some(ext) = path.extension() {
             if ext == "md" && entry.file_type().map_or(false, |ft| ft.is_file()) {
-                let file_annotations = parse_markdown_file(path)?;
+                let file_annotations = parse_markdown_file(path, config)?;
                 annotations.extend(file_annotations);
             }
         }
@@ -53,7 +54,7 @@ pub fn scan_markdown_files(root: &Path) -> anyhow::Result<Vec<Annotation>> {
 
 /// Scan all TypeScript files recursively from the project root for annotations.
 /// Respects .gitignore rules (automatically excludes node_modules if gitignored).
-pub fn scan_typescript_files(root: &Path) -> anyhow::Result<Vec<Annotation>> {
+pub fn scan_typescript_files(root: &Path, config: &Config) -> anyhow::Result<Vec<Annotation>> {
     let mut annotations = Vec::new();
 
     for result in WalkBuilder::new(root)
@@ -67,7 +68,7 @@ pub fn scan_typescript_files(root: &Path) -> anyhow::Result<Vec<Annotation>> {
         // Only process .ts files (not .tsx for MVP)
         if let Some(ext) = path.extension() {
             if ext == "ts" && entry.file_type().map_or(false, |ft| ft.is_file()) {
-                let file_annotations = parse_typescript_file(path)?;
+                let file_annotations = parse_typescript_file(path, config)?;
                 annotations.extend(file_annotations);
             }
         }
@@ -78,7 +79,7 @@ pub fn scan_typescript_files(root: &Path) -> anyhow::Result<Vec<Annotation>> {
 
 /// Scan all Rust files recursively from the project root for annotations.
 /// Respects .gitignore rules.
-pub fn scan_rust_files(root: &Path) -> anyhow::Result<Vec<Annotation>> {
+pub fn scan_rust_files(root: &Path, config: &Config) -> anyhow::Result<Vec<Annotation>> {
     let mut annotations = Vec::new();
 
     for result in WalkBuilder::new(root)
@@ -91,7 +92,7 @@ pub fn scan_rust_files(root: &Path) -> anyhow::Result<Vec<Annotation>> {
 
         if let Some(ext) = path.extension() {
             if ext == "rs" && entry.file_type().map_or(false, |ft| ft.is_file()) {
-                let file_annotations = parse_rust_file(path)?;
+                let file_annotations = parse_rust_file(path, config)?;
                 annotations.extend(file_annotations);
             }
         }
@@ -110,9 +111,9 @@ pub enum ProjectError {
 }
 
 /// Scan all project files (markdown, TypeScript, and Rust) for annotations.
-pub fn scan_all_files(root: &Path) -> anyhow::Result<Vec<Annotation>> {
-    let mut annotations = scan_markdown_files(root)?;
-    annotations.extend(scan_typescript_files(root)?);
-    annotations.extend(scan_rust_files(root)?);
+pub fn scan_all_files(root: &Path, config: &Config) -> anyhow::Result<Vec<Annotation>> {
+    let mut annotations = scan_markdown_files(root, config)?;
+    annotations.extend(scan_typescript_files(root, config)?);
+    annotations.extend(scan_rust_files(root, config)?);
     Ok(annotations)
 }

@@ -216,6 +216,25 @@ impl TestProject {
         &self.path
     }
 
+    /// Spawn glassware with a pseudo-TTY for interactive testing.
+    /// Returns the rexpect session for sending input and expecting output.
+    pub fn spawn_interactive(&self, args: &[&str]) -> rexpect::session::PtySession {
+        let binary_path = env!("CARGO_BIN_EXE_glassware");
+        let mut cmd = Command::new(binary_path);
+        cmd.args(args);
+        cmd.current_dir(&self.path);
+
+        rexpect::session::spawn_command(cmd, Some(30000))
+            .expect("Failed to spawn glassware with PTY")
+    }
+
+    /// Read the contents of a file from the test project
+    pub fn read_file(&self, path: &str) -> String {
+        let file_path = self.path.join(path);
+        std::fs::read_to_string(&file_path)
+            .expect(&format!("Failed to read file {}", path))
+    }
+
     /// Create a git commit with all changes
     pub fn commit(self, message: &str) -> Self {
         // Configure git user (required for commits)
@@ -324,10 +343,22 @@ impl AnnotationJson {
             .as_array()
             .expect("requirements should be an array");
 
+        // NodeReference format varies by whether description is present:
+        // - With description: requirement-{description}--{id} e.g., requirement-auth--abc12345
+        // - Without description: requirement--{id} e.g., requirement--req-helper
+        // If req_id contains "--", it has description, use single dash; otherwise use double dash
+        let expected_ref = if req_id.contains("--") {
+            format!("requirement-{}", req_id)
+        } else {
+            format!("requirement--{}", req_id)
+        };
         assert!(
-            requirements.iter().any(|r| r.as_str() == Some(req_id)),
-            "Expected requirements to contain '{}', got {:?}",
+            requirements
+                .iter()
+                .any(|r| r.as_str() == Some(req_id) || r.as_str() == Some(&expected_ref)),
+            "Expected requirements to contain '{}' or '{}', got {:?}",
             req_id,
+            expected_ref,
             requirements
         );
         self
@@ -906,9 +937,181 @@ impl TestOutput {
         self.status
     }
 
+    /// Read the contents of a file from the test project
+    pub fn read_file(&self, path: &str) -> String {
+        self._project.read_file(path)
+    }
+
     /// Run `glassware show <id>` and parse the JSON output
     /// This allows chaining after other assertions
     pub fn show_annotation(self, id: &str) -> AnnotationJson {
         self._project.show_annotation(id)
+    }
+
+    /// Parse wire-up JSON output
+    pub fn wire_up_json(self) -> WireUpJson {
+        let json: serde_json::Value = serde_json::from_str(&self.stdout).expect(&format!(
+            "Failed to parse wire-up JSON output.\nStdout: {}\nStderr: {}",
+            self.stdout, self.stderr
+        ));
+        WireUpJson {
+            json,
+            output: self,
+        }
+    }
+}
+
+// ============================================================================
+// WireUpJson - Helper for asserting on wire-up JSON output
+// ============================================================================
+
+pub struct WireUpJson {
+    json: serde_json::Value,
+    output: TestOutput,
+}
+
+impl WireUpJson {
+    /// Assert status is "success"
+    pub fn assert_success(self) -> Self {
+        let status = self.json["status"].as_str().expect("status should be a string");
+        assert_eq!(status, "success", "Expected status 'success', got '{}'", status);
+        self
+    }
+
+    /// Assert status is "dry_run"
+    pub fn assert_dry_run(self) -> Self {
+        let status = self.json["status"].as_str().expect("status should be a string");
+        assert_eq!(status, "dry_run", "Expected status 'dry_run', got '{}'", status);
+        self
+    }
+
+    /// Assert status is "error"
+    pub fn assert_error(self) -> Self {
+        let status = self.json["status"].as_str().expect("status should be a string");
+        assert_eq!(status, "error", "Expected status 'error', got '{}'", status);
+        self
+    }
+
+    /// Assert total update count
+    pub fn assert_update_count(self, expected: usize) -> Self {
+        let count = self.json["summary"]["total_updates"]
+            .as_u64()
+            .expect("total_updates should be a number") as usize;
+        assert_eq!(count, expected, "Expected {} updates, got {}", expected, count);
+        self
+    }
+
+    /// Assert number of files modified
+    pub fn assert_files_modified(self, expected: usize) -> Self {
+        let count = self.json["summary"]["files_modified"]
+            .as_u64()
+            .expect("files_modified should be a number") as usize;
+        assert_eq!(count, expected, "Expected {} files modified, got {}", expected, count);
+        self
+    }
+
+    /// Assert number of annotation IDs wired up
+    pub fn assert_annotations_wired(self, expected: usize) -> Self {
+        let count = self.json["summary"]["annotations_wired"]
+            .as_u64()
+            .expect("annotations_wired should be a number") as usize;
+        assert_eq!(count, expected, "Expected {} annotations wired, got {}", expected, count);
+        self
+    }
+
+    /// Assert number of references resolved
+    pub fn assert_references_resolved(self, expected: usize) -> Self {
+        let count = self.json["summary"]["references_resolved"]
+            .as_u64()
+            .expect("references_resolved should be a number") as usize;
+        assert_eq!(count, expected, "Expected {} references resolved, got {}", expected, count);
+        self
+    }
+
+    /// Assert an update exists with the given old_value
+    pub fn assert_has_update(self, old_value: &str) -> Self {
+        let updates = self.json["updates"].as_array().expect("updates should be an array");
+        let found = updates.iter().any(|u| u["old_value"].as_str() == Some(old_value));
+        assert!(
+            found,
+            "Expected to find update with old_value '{}', but none found.\nUpdates: {:?}",
+            old_value, updates
+        );
+        self
+    }
+
+    /// Assert an update exists for the given file path (substring match)
+    pub fn assert_has_update_for_file(self, file_pattern: &str) -> Self {
+        let updates = self.json["updates"].as_array().expect("updates should be an array");
+        let found = updates.iter().any(|u| {
+            u["file_path"]
+                .as_str()
+                .map(|p| p.contains(file_pattern))
+                .unwrap_or(false)
+        });
+        assert!(
+            found,
+            "Expected to find update for file containing '{}', but none found.\nUpdates: {:?}",
+            file_pattern, updates
+        );
+        self
+    }
+
+    /// Assert error count
+    pub fn assert_error_count(self, expected: usize) -> Self {
+        let count = self.json["errors"].as_array().expect("errors should be an array").len();
+        assert_eq!(count, expected, "Expected {} errors, got {}", expected, count);
+        self
+    }
+
+    /// Assert an error exists with the given error type
+    pub fn assert_has_error_type(self, error_type: &str) -> Self {
+        let errors = self.json["errors"].as_array().expect("errors should be an array");
+        let found = errors.iter().any(|e| e["error_type"].as_str() == Some(error_type));
+        assert!(
+            found,
+            "Expected to find error of type '{}', but none found.\nErrors: {:?}",
+            error_type, errors
+        );
+        self
+    }
+
+    /// Get the new_value for an update with the given old_value
+    pub fn get_new_value(&self, old_value: &str) -> Option<String> {
+        let updates = self.json["updates"].as_array()?;
+        updates
+            .iter()
+            .find(|u| u["old_value"].as_str() == Some(old_value))
+            .and_then(|u| u["new_value"].as_str())
+            .map(|s| s.to_string())
+    }
+
+    /// Get all updates as a vector for custom assertions
+    pub fn updates(&self) -> Vec<&serde_json::Value> {
+        self.json["updates"]
+            .as_array()
+            .map(|a| a.iter().collect())
+            .unwrap_or_default()
+    }
+
+    /// Get the raw JSON for custom assertions
+    pub fn json(&self) -> &serde_json::Value {
+        &self.json
+    }
+
+    /// Access the underlying TestOutput for file operations
+    pub fn output(&self) -> &TestOutput {
+        &self.output
+    }
+
+    /// Read a file from the test project
+    pub fn read_file(&self, path: &str) -> String {
+        self.output.read_file(path)
+    }
+
+    /// Run show_annotation on the test project.
+    /// Note: This consumes self because show_annotation takes ownership.
+    pub fn show_annotation(self, id: &str) -> AnnotationJson {
+        self.output._project.show_annotation(id)
     }
 }

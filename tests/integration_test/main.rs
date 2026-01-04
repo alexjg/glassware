@@ -11,6 +11,7 @@ mod diff_command;
 mod query_command;
 mod show_command;
 mod gitignore;
+mod wire_up_command;
 
 use test_harness::TestProject;
 
