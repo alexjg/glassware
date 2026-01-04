@@ -3,6 +3,7 @@ use thiserror::Error;
 
 use crate::annotation::Annotation;
 use crate::parser::markdown::parse_markdown_file;
+use crate::parser::rust::parse_rust_file;
 use crate::parser::typescript::parse_typescript_file;
 use ignore::WalkBuilder;
 
@@ -75,6 +76,30 @@ pub fn scan_typescript_files(root: &Path) -> anyhow::Result<Vec<Annotation>> {
     Ok(annotations)
 }
 
+/// Scan all Rust files recursively from the project root for annotations.
+/// Respects .gitignore rules.
+pub fn scan_rust_files(root: &Path) -> anyhow::Result<Vec<Annotation>> {
+    let mut annotations = Vec::new();
+
+    for result in WalkBuilder::new(root)
+        .hidden(false) // Don't skip hidden files by default
+        .git_ignore(true) // Respect .gitignore
+        .build()
+    {
+        let entry = result?;
+        let path = entry.path();
+
+        if let Some(ext) = path.extension() {
+            if ext == "rs" && entry.file_type().map_or(false, |ft| ft.is_file()) {
+                let file_annotations = parse_rust_file(path)?;
+                annotations.extend(file_annotations);
+            }
+        }
+    }
+
+    Ok(annotations)
+}
+
 #[derive(Error, Debug)]
 pub enum ProjectError {
     #[error("Could not find .git directory. Are you inside a git repository?")]
@@ -84,9 +109,10 @@ pub enum ProjectError {
     CurrentDirError(#[from] std::io::Error),
 }
 
-/// Scan all project files (markdown and TypeScript) for annotations.
+/// Scan all project files (markdown, TypeScript, and Rust) for annotations.
 pub fn scan_all_files(root: &Path) -> anyhow::Result<Vec<Annotation>> {
     let mut annotations = scan_markdown_files(root)?;
     annotations.extend(scan_typescript_files(root)?);
+    annotations.extend(scan_rust_files(root)?);
     Ok(annotations)
 }

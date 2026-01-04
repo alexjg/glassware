@@ -1,4 +1,5 @@
 pub mod markdown;
+pub mod rust;
 pub mod typescript;
 
 use thiserror::Error;
