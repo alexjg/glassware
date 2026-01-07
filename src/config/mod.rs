@@ -92,6 +92,7 @@ impl Config {
     ///
     /// Includes requirement/implementation types, implements edge,
     /// and basic queries (unmet-requirements, impls).
+    // glassware[type="implementation", id="default-config--9fa1de71", requirements="requirement-default-config--82288146"]
     pub fn default_config() -> Self {
         let mut edge_types = HashMap::new();
         edge_types.insert(

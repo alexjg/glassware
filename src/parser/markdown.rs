@@ -7,7 +7,9 @@ use markdown::unist::Position;
 use markdown::{to_mdast, ParseOptions};
 use regex::Regex;
 
-use crate::annotation::{Annotation, IdAttribute, NodeType, SourceLocation, SourceSpan, SpannedValue};
+use crate::annotation::{
+    Annotation, IdAttribute, NodeType, SourceLocation, SourceSpan, SpannedValue,
+};
 use crate::config::Config;
 use crate::parser::ParserError;
 
@@ -99,19 +101,19 @@ fn try_extract_section_annotation(
     let (tag, tag_line, tag_byte_offset) = match current {
         Node::Html(html) => {
             let trimmed = html.value.trim();
-            if tag_pattern.is_match(trimmed) && tag_pattern.find(trimmed).map(|m| m.as_str()) == Some(trimmed) {
+            if tag_pattern.is_match(trimmed)
+                && tag_pattern.find(trimmed).map(|m| m.as_str()) == Some(trimmed)
+            {
                 let pos = html.position.as_ref().unwrap();
                 (trimmed.to_string(), pos.start.line, pos.start.offset)
             } else {
                 return Ok(None);
             }
         }
-        Node::Paragraph(para) => {
-            match extract_standalone_glassware_tag(para, tag_pattern)? {
-                Some(info) => info,
-                None => return Ok(None),
-            }
-        }
+        Node::Paragraph(para) => match extract_standalone_glassware_tag(para, tag_pattern)? {
+            Some(info) => info,
+            None => return Ok(None),
+        },
         _ => return Ok(None),
     };
 
@@ -175,16 +177,28 @@ fn extract_standalone_glassware_tag(
     match child {
         Node::Html(html) => {
             let trimmed = html.value.trim();
-            if tag_pattern.is_match(trimmed) && tag_pattern.find(trimmed).unwrap().as_str() == trimmed {
+            if tag_pattern.is_match(trimmed)
+                && tag_pattern.find(trimmed).unwrap().as_str() == trimmed
+            {
                 let pos = html.position.as_ref().unwrap();
-                return Ok(Some((trimmed.to_string(), pos.start.line, pos.start.offset)));
+                return Ok(Some((
+                    trimmed.to_string(),
+                    pos.start.line,
+                    pos.start.offset,
+                )));
             }
         }
         Node::Text(text) => {
             let trimmed = text.value.trim();
-            if tag_pattern.is_match(trimmed) && tag_pattern.find(trimmed).unwrap().as_str() == trimmed {
+            if tag_pattern.is_match(trimmed)
+                && tag_pattern.find(trimmed).unwrap().as_str() == trimmed
+            {
                 let pos = text.position.as_ref().unwrap();
-                return Ok(Some((trimmed.to_string(), pos.start.line, pos.start.offset)));
+                return Ok(Some((
+                    trimmed.to_string(),
+                    pos.start.line,
+                    pos.start.offset,
+                )));
             }
         }
         _ => {}
@@ -262,9 +276,13 @@ fn extract_annotations_from_node(
         // Block-level elements that can contain annotations
         Node::Heading(heading) => {
             // Check all children for glassware tags
-            if let Some(annotation) =
-                find_glassware_tag_in_children(&heading.children, path, &heading.position, content, config)?
-            {
+            if let Some(annotation) = find_glassware_tag_in_children(
+                &heading.children,
+                path,
+                &heading.position,
+                content,
+                config,
+            )? {
                 annotations.push(annotation);
             }
 
@@ -275,9 +293,13 @@ fn extract_annotations_from_node(
         }
 
         Node::Paragraph(para) => {
-            if let Some(annotation) =
-                find_glassware_tag_in_children(&para.children, path, &para.position, content, config)?
-            {
+            if let Some(annotation) = find_glassware_tag_in_children(
+                &para.children,
+                path,
+                &para.position,
+                content,
+                config,
+            )? {
                 annotations.push(annotation);
             }
 
@@ -287,9 +309,13 @@ fn extract_annotations_from_node(
         }
 
         Node::ListItem(item) => {
-            if let Some(annotation) =
-                find_glassware_tag_in_children(&item.children, path, &item.position, content, config)?
-            {
+            if let Some(annotation) = find_glassware_tag_in_children(
+                &item.children,
+                path,
+                &item.position,
+                content,
+                config,
+            )? {
                 annotations.push(annotation);
             }
 
@@ -324,9 +350,13 @@ fn extract_annotations_from_node(
         }
 
         Node::TableCell(cell) => {
-            if let Some(annotation) =
-                find_glassware_tag_in_children(&cell.children, path, &cell.position, content, config)?
-            {
+            if let Some(annotation) = find_glassware_tag_in_children(
+                &cell.children,
+                path,
+                &cell.position,
+                content,
+                config,
+            )? {
                 annotations.push(annotation);
             }
 
@@ -450,7 +480,14 @@ fn parse_glassware_tag(
     line_num: usize,
     tag: &str,
     tag_byte_offset: usize,
-) -> Result<(NodeType, SpannedValue<IdAttribute>, HashMap<String, Vec<SpannedValue<String>>>), ParserError> {
+) -> Result<
+    (
+        NodeType,
+        SpannedValue<IdAttribute>,
+        HashMap<String, Vec<SpannedValue<String>>>,
+    ),
+    ParserError,
+> {
     let attr_pattern = Regex::new(r#"(\w+)="([^"]*)""#).expect("Invalid regex pattern");
 
     let mut node_type: Option<NodeType> = None;
@@ -483,7 +520,10 @@ fn parse_glassware_tag(
                     line: line_num,
                     details: e.to_string(),
                 })?;
-                id = Some(SpannedValue::new(id_attr, SourceSpan::new(abs_start, abs_end)));
+                id = Some(SpannedValue::new(
+                    id_attr,
+                    SourceSpan::new(abs_start, abs_end),
+                ));
             }
             _ => {
                 // Split by comma to create Vec<SpannedValue<String>>
@@ -565,7 +605,8 @@ fn find_glassware_tag_in_children(
                 let text_pos = text_node.position.as_ref().unwrap();
                 let tag_line = text_pos.start.line;
                 let tag_byte_offset = text_pos.start.offset + tag_match.start();
-                let (node_type, id, attributes) = parse_glassware_tag(path, tag_line, tag, tag_byte_offset)?;
+                let (node_type, id, attributes) =
+                    parse_glassware_tag(path, tag_line, tag, tag_byte_offset)?;
 
                 return Ok(Some(Annotation::from_parsed(
                     vec![id],
@@ -590,7 +631,8 @@ fn find_glassware_tag_in_children(
                 let html_pos = html.position.as_ref().unwrap();
                 let tag_line = html_pos.start.line;
                 let tag_byte_offset = html_pos.start.offset + tag_match.start();
-                let (node_type, id, attributes) = parse_glassware_tag(path, tag_line, tag, tag_byte_offset)?;
+                let (node_type, id, attributes) =
+                    parse_glassware_tag(path, tag_line, tag, tag_byte_offset)?;
 
                 // Use the enclosing block's position for the annotation
                 let (start_line, end_line, start_column, end_column) =
@@ -630,16 +672,24 @@ fn find_glassware_tag_in_children(
 
         // Also check inline children (e.g., emphasis, strong, etc.)
         if let Node::Emphasis(emp) = child {
-            if let Some(annotation) =
-                find_glassware_tag_in_children(&emp.children, path, block_position, _content, config)?
-            {
+            if let Some(annotation) = find_glassware_tag_in_children(
+                &emp.children,
+                path,
+                block_position,
+                _content,
+                config,
+            )? {
                 return Ok(Some(annotation));
             }
         }
         if let Node::Strong(strong) = child {
-            if let Some(annotation) =
-                find_glassware_tag_in_children(&strong.children, path, block_position, _content, config)?
-            {
+            if let Some(annotation) = find_glassware_tag_in_children(
+                &strong.children,
+                path,
+                block_position,
+                _content,
+                config,
+            )? {
                 return Ok(Some(annotation));
             }
         }

@@ -1,0 +1,31 @@
+node_types = [
+    "requirement",
+    "implementation",
+    "test",
+]
+
+[edge_types.implements]
+attribute = "requirements"
+from = "implementation"
+to = "requirement"
+
+[edge_types.tests]
+attribute = "tests"
+from = "test"
+to = "requirement"
+
+[queries.requirements]
+filter = "type:requirement"
+
+[queries.impls]
+filter = "type:implementation"
+
+[queries.tests]
+filter = "type:test"
+
+[queries.untested-requirements]
+filter = "type:requirement AND NOT exists(incoming.tests)"
+
+[queries.unmet-requirements]
+filter = "type:requirement AND NOT exists(incoming.implements)"
+

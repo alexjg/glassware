@@ -72,7 +72,11 @@ mod tests {
     #[test]
     fn test_generate_short_id_length() {
         let id = generate_short_id();
-        assert_eq!(id.to_string().len(), 8, "Generated ID should be 8 characters");
+        assert_eq!(
+            id.to_string().len(),
+            8,
+            "Generated ID should be 8 characters"
+        );
     }
 
     #[test]
@@ -105,7 +109,10 @@ mod tests {
         let id = generate_short_id();
         // Should be able to parse the generated ID back
         let parsed = AnnotationId::from_str(&id.to_string());
-        assert!(parsed.is_ok(), "Generated ID should be a valid AnnotationId");
+        assert!(
+            parsed.is_ok(),
+            "Generated ID should be a valid AnnotationId"
+        );
         assert_eq!(parsed.unwrap(), id);
     }
 
@@ -119,5 +126,32 @@ mod tests {
             ids.insert(id.to_string());
         }
         assert_eq!(ids.len(), 1000, "All 1000 generated IDs should be unique");
+    }
+
+    #[test]
+    fn test_parse_annotation_id_valid() {
+        let valid_ids = vec!["abc12345", "A1B2C3D4", "12345678", "abcdefgH", "abcd-ef_1"];
+        for id_str in valid_ids {
+            let parsed = AnnotationId::from_str(id_str);
+            assert!(
+                parsed.is_ok(),
+                "Valid annotation ID '{}' should parse successfully",
+                id_str
+            );
+            assert_eq!(parsed.unwrap().to_string(), id_str);
+        }
+    }
+
+    #[test]
+    fn test_parse_annotation_id_invalid() {
+        let invalid_ids = vec!["", "abc 123", "abc$123", "abc@123", "abc#123"];
+        for id_str in invalid_ids {
+            let parsed = AnnotationId::from_str(id_str);
+            assert!(
+                parsed.is_err(),
+                "Invalid annotation ID '{}' should fail to parse",
+                id_str
+            );
+        }
     }
 }

@@ -185,6 +185,12 @@ mod tests {
     }
 
     #[test]
+    fn test_parse_wip_with_invalid_description() {
+        let result = IdAttribute::parse("user_auth--wip");
+        assert!(result.is_err());
+    }
+
+    #[test]
     fn test_parse_wip_no_description() {
         let id = IdAttribute::parse("wip").unwrap();
         assert!(id.is_wip());

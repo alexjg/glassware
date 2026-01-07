@@ -6,6 +6,13 @@ pub struct TestProject {
 }
 
 impl TestProject {
+    pub fn new_empty() -> Self {
+        let temp_dir = TempDir::new().expect("Failed to create temp dir");
+        let path = temp_dir.path().to_path_buf();
+
+        Self { temp_dir, path }
+    }
+
     /// Create new test project with git initialized and design/src dirs
     pub fn new() -> Self {
         let temp_dir = TempDir::new().expect("Failed to create temp dir");
@@ -77,7 +84,7 @@ group_by = "outgoing.implements"
 }
 
 /// Remove common leading whitespace from all lines
-fn dedent(s: &str) -> String {
+pub fn dedent(s: &str) -> String {
     let lines: Vec<&str> = s.lines().collect();
 
     // Find minimum indentation (excluding empty lines)
@@ -104,12 +111,12 @@ fn dedent(s: &str) -> String {
 
 impl TestProject {
     /// Run the glassware binary with `query unmet-requirements` to check for unimplemented requirements
-    pub fn run_glassware(self) -> TestOutput {
+    pub fn run_glassware(&self) -> TestOutput<'_> {
         self.run_glassware_with_args(&["query", "unmet-requirements"])
     }
 
     /// Run glassware with custom arguments
-    pub fn run_glassware_with_args(self, args: &[&str]) -> TestOutput {
+    pub fn run_glassware_with_args(&self, args: &[&str]) -> TestOutput<'_> {
         let binary_path = env!("CARGO_BIN_EXE_glassware");
         let output = Command::new(binary_path)
             .args(args)
@@ -126,7 +133,7 @@ impl TestProject {
     }
 
     /// Run `glassware show <id>` and parse the JSON output
-    pub fn show_annotation(self, id: &str) -> AnnotationJson {
+    pub fn show_annotation(&self, id: &str) -> AnnotationJson {
         let output = self.run_glassware_with_args(&["show", id]).assert_success();
 
         let json: serde_json::Value = serde_json::from_str(&output.stdout)
@@ -148,7 +155,7 @@ impl TestProject {
 
     /// Run `glassware diff <query_name> --from <commitish> --format=json` and parse the JSON output
     /// Note: diff returns exit code 1 when changes are found, 0 when no changes
-    pub fn diff_json(self, query_name: &str, from: &str) -> DiffJson {
+    pub fn diff_json(&self, query_name: &str, from: &str) -> DiffJson<'_> {
         let output = self.run_glassware_with_args(&["diff", query_name, "--from", from, "--format", "json"]);
         // Don't assert success - diff returns 1 when changes found
 
@@ -162,12 +169,12 @@ impl TestProject {
     }
 
     /// Run `glassware query <name>` and return the text output
-    pub fn query_text(self, name: &str) -> TestOutput {
+    pub fn query_text(&self, name: &str) -> TestOutput<'_> {
         self.run_glassware_with_args(&["query", name])
     }
 
     /// Run `glassware query <name> --format=json` and parse the JSON output
-    pub fn query_json(self, name: &str) -> QueryJson {
+    pub fn query_json(&self, name: &str) -> QueryJson<'_> {
         let output = self
             .run_glassware_with_args(&["query", name, "--format", "json"])
             .assert_success();
@@ -182,7 +189,7 @@ impl TestProject {
     }
 
     /// Run `glassware query <name> --group-by <path> --format=json` and parse the JSON output
-    pub fn query_grouped_json(self, name: &str, group_by: &str) -> GroupedQueryJson {
+    pub fn query_grouped_json(&self, name: &str, group_by: &str) -> GroupedQueryJson<'_> {
         let output = self
             .run_glassware_with_args(&["query", name, "--group-by", group_by, "--format", "json"])
             .assert_success();
@@ -197,7 +204,7 @@ impl TestProject {
     }
 
     /// Run `glassware query <name> --group-by <path> --group-mode <mode> --format=json` and parse the JSON output
-    pub fn query_grouped_json_with_mode(self, name: &str, group_by: &str, group_mode: &str) -> GroupedQueryJson {
+    pub fn query_grouped_json_with_mode(&self, name: &str, group_by: &str, group_mode: &str) -> GroupedQueryJson<'_> {
         let output = self
             .run_glassware_with_args(&["query", name, "--group-by", group_by, "--group-mode", group_mode, "--format", "json"])
             .assert_success();
@@ -283,12 +290,12 @@ impl TestProject {
 }
 
 /// Wrapper for annotation JSON with helper methods
-pub struct AnnotationJson {
-    _output: TestOutput,
+pub struct AnnotationJson<'a> {
+    _output: TestOutput<'a>,
     json: serde_json::Value,
 }
 
-impl AnnotationJson {
+impl<'a> AnnotationJson<'a> {
     /// Get the raw JSON value
     pub fn json(&self) -> &serde_json::Value {
         &self.json
@@ -381,12 +388,12 @@ impl AnnotationJson {
 }
 
 /// Wrapper for diff JSON with helper methods
-pub struct DiffJson {
-    _output: TestOutput,
+pub struct DiffJson<'a> {
+    _output: TestOutput<'a>,
     json: serde_json::Value,
 }
 
-impl DiffJson {
+impl<'a> DiffJson<'a> {
     /// Assert the query name in the response
     pub fn assert_query_name(self, expected: &str) -> Self {
         assert_eq!(
@@ -570,12 +577,12 @@ impl DiffJson {
 }
 
 /// Wrapper for query JSON with helper methods
-pub struct QueryJson {
-    _output: TestOutput,
+pub struct QueryJson<'a> {
+    _output: TestOutput<'a>,
     json: serde_json::Value,
 }
 
-impl QueryJson {
+impl<'a> QueryJson<'a> {
     /// Assert the query name in the response
     pub fn assert_query_name(self, expected: &str) -> Self {
         assert_eq!(
@@ -726,12 +733,12 @@ impl QueryJson {
 }
 
 /// Wrapper for grouped query JSON with helper methods
-pub struct GroupedQueryJson {
-    _output: TestOutput,
+pub struct GroupedQueryJson<'a> {
+    _output: TestOutput<'a>,
     json: serde_json::Value,
 }
 
-impl GroupedQueryJson {
+impl<'a> GroupedQueryJson<'a> {
     /// Assert the query name in the response
     pub fn assert_query_name(self, expected: &str) -> Self {
         assert_eq!(
@@ -856,15 +863,15 @@ impl GroupedQueryJson {
     }
 }
 
-pub struct TestOutput {
+pub struct TestOutput<'a> {
     // Keep project alive so temp dir isn't deleted
-    _project: TestProject,
+    _project: &'a TestProject,
     status: ExitStatus,
     stdout: String,
     stderr: String,
 }
 
-impl TestOutput {
+impl<'a> TestOutput<'a> {
     /// Assert command succeeded (exit code 0)
     pub fn assert_success(self) -> Self {
         assert!(
@@ -944,12 +951,12 @@ impl TestOutput {
 
     /// Run `glassware show <id>` and parse the JSON output
     /// This allows chaining after other assertions
-    pub fn show_annotation(self, id: &str) -> AnnotationJson {
+    pub fn show_annotation(&self, id: &str) -> AnnotationJson<'_> {
         self._project.show_annotation(id)
     }
 
     /// Parse wire-up JSON output
-    pub fn wire_up_json(self) -> WireUpJson {
+    pub fn wire_up_json(self) -> WireUpJson<'a> {
         let json: serde_json::Value = serde_json::from_str(&self.stdout).expect(&format!(
             "Failed to parse wire-up JSON output.\nStdout: {}\nStderr: {}",
             self.stdout, self.stderr
@@ -965,12 +972,12 @@ impl TestOutput {
 // WireUpJson - Helper for asserting on wire-up JSON output
 // ============================================================================
 
-pub struct WireUpJson {
+pub struct WireUpJson<'a> {
     json: serde_json::Value,
-    output: TestOutput,
+    output: TestOutput<'a>,
 }
 
-impl WireUpJson {
+impl<'a> WireUpJson<'a> {
     /// Assert status is "success"
     pub fn assert_success(self) -> Self {
         let status = self.json["status"].as_str().expect("status should be a string");
@@ -1111,7 +1118,7 @@ impl WireUpJson {
 
     /// Run show_annotation on the test project.
     /// Note: This consumes self because show_annotation takes ownership.
-    pub fn show_annotation(self, id: &str) -> AnnotationJson {
+    pub fn show_annotation(&self, id: &str) -> AnnotationJson<'a> {
         self.output._project.show_annotation(id)
     }
 }

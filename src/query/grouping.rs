@@ -12,10 +12,10 @@ use super::{resolve_node, ResolvedNode};
 /// Mode for handling nodes that belong to multiple groups.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum GroupMode {
-    /// Node appears only in the first matching group (default).
-    #[default]
+    /// Node appears only in the first matching group.
     Unique,
-    /// Node appears in all matching groups.
+    /// Node appears in all matching groups (default).
+    #[default]
     Duplicate,
 }
 

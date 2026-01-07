@@ -47,11 +47,12 @@ fn test_wire_up_dry_run_shows_changes() {
 #[test]
 fn test_wire_up_wip_annotation_generates_id() {
     // A WIP annotation should get a new generated ID
-    let result = TestProject::new()
+    let project = TestProject::new()
         .with_file(
             "design/test.md",
             r#"* Test <glassware type="requirement" id="userauth--wip" />"#,
-        )
+        );
+    let result = project
         .run_glassware_with_args(&["wire-up-annotations", "--format=json"])
         .assert_success()
         .wire_up_json()
@@ -88,7 +89,7 @@ fn test_wire_up_wip_annotation_generates_id() {
 #[test]
 fn test_wire_up_wip_reference_resolved() {
     // A WIP reference should resolve to an existing annotation
-    let result = TestProject::new()
+    let project = TestProject::new()
         .with_file(
             "design/reqs.md",
             r#"* Auth requirement <glassware type="requirement" id="userauth--abc12345" />"#,
@@ -99,7 +100,8 @@ fn test_wire_up_wip_reference_resolved() {
             // glassware[type="implementation", id="implauth1", requirements="requirement-userauth--wip"]
             function authenticate() {}
         "#,
-        )
+        );
+    let result = project
         .run_glassware_with_args(&["wire-up-annotations", "--format=json"])
         .assert_success()
         .wire_up_json()
@@ -149,7 +151,7 @@ fn test_wire_up_error_no_match() {
 #[test]
 fn test_wire_up_error_ambiguous_match() {
     // A WIP reference matching multiple annotations should show error in JSON
-    let result = TestProject::new()
+    let project = TestProject::new()
         .with_file(
             "design/reqs.md",
             r#"
@@ -163,7 +165,8 @@ fn test_wire_up_error_ambiguous_match() {
             // glassware[type="implementation", id="impllog1", requirements="requirement-login--wip"]
             function login() {}
         "#,
-        )
+        );
+    let result = project
         .run_glassware_with_args(&["wire-up-annotations", "--format=json"])
         .assert_failure()
         .wire_up_json()
@@ -180,14 +183,15 @@ fn test_wire_up_error_ambiguous_match() {
 #[test]
 fn test_wire_up_multiple_wip_annotations() {
     // Multiple WIP annotations should each get unique IDs
-    let result = TestProject::new()
+    let project = TestProject::new()
         .with_file(
             "design/reqs.md",
             r#"
             * First <glassware type="requirement" id="firstreq--wip" />
             * Second <glassware type="requirement" id="secondrq--wip" />
         "#,
-        )
+        );
+    let result = project
         .run_glassware_with_args(&["wire-up-annotations", "--format=json"])
         .assert_success()
         .wire_up_json()
@@ -213,7 +217,7 @@ fn test_wire_up_multiple_wip_annotations() {
 #[test]
 fn test_wire_up_case_insensitive_matching() {
     // WIP reference matching should be case-insensitive
-    let result = TestProject::new()
+    let project = TestProject::new()
         .with_file(
             "design/reqs.md",
             r#"* Auth <glassware type="requirement" id="UserAuth--abc12345" />"#,
@@ -224,7 +228,8 @@ fn test_wire_up_case_insensitive_matching() {
             // glassware[type="implementation", id="implauth", requirements="requirement-userauth--wip"]
             function authenticate() {}
         "#,
-        )
+        );
+    let result = project
         .run_glassware_with_args(&["wire-up-annotations", "--format=json"])
         .assert_success()
         .wire_up_json()
@@ -245,11 +250,12 @@ fn test_wire_up_case_insensitive_matching() {
 #[test]
 fn test_wire_up_actually_modifies_files() {
     // When not in dry-run mode, files should be modified
-    let result = TestProject::new()
+    let project = TestProject::new()
         .with_file(
             "design/reqs.md",
             r#"* Test <glassware type="requirement" id="testreq--wip" />"#,
-        )
+        );
+    let result = project
         .run_glassware_with_args(&["wire-up-annotations", "--format=json"])
         .assert_success()
         .wire_up_json()
@@ -276,11 +282,12 @@ fn test_wire_up_actually_modifies_files() {
 #[test]
 fn test_wire_up_file_content_updated() {
     // Verify the file content is actually changed using JSON to extract the new value
-    let result = TestProject::new()
+    let project = TestProject::new()
         .with_file(
             "design/reqs.md",
             r#"* Test <glassware type="requirement" id="myreq--wip" />"#,
-        )
+        );
+    let result = project
         .run_glassware_with_args(&["wire-up-annotations", "--format=json"])
         .assert_success()
         .wire_up_json()
@@ -316,7 +323,7 @@ fn test_wire_up_file_content_updated() {
 #[test]
 fn test_wire_up_reference_resolved_in_file() {
     // Verify that WIP references in implementation files are resolved
-    let result = TestProject::new()
+    let project = TestProject::new()
         .with_file(
             "design/reqs.md",
             r#"* Auth <glassware type="requirement" id="auth--abc12345" />"#,
@@ -327,7 +334,8 @@ fn test_wire_up_reference_resolved_in_file() {
             // glassware[type="implementation", id="implauth", requirements="requirement-auth--wip"]
             function authenticate() {}
         "#,
-        )
+        );
+    let result = project
         .run_glassware_with_args(&["wire-up-annotations", "--format=json"])
         .assert_success()
         .wire_up_json()
@@ -365,14 +373,15 @@ fn test_wire_up_reference_resolved_in_file() {
 #[test]
 fn test_wire_up_no_changes_on_error() {
     // When there's an error (no match), files should not be modified
-    let result = TestProject::new()
+    let project = TestProject::new()
         .with_file(
             "src/impl.ts",
             r#"
             // glassware[type="implementation", id="implxxxx", requirements="requirement-nonexistent--wip"]
             function doSomething() {}
         "#,
-        )
+        );
+    let result = project
         .run_glassware_with_args(&["wire-up-annotations", "--format=json"])
         .assert_failure()
         .wire_up_json()
@@ -389,7 +398,7 @@ fn test_wire_up_no_changes_on_error() {
 #[test]
 fn test_wire_up_multiple_files_updated() {
     // Multiple files with WIP annotations should all be updated
-    let result = TestProject::new()
+    let project = TestProject::new()
         .with_file(
             "design/reqs.md",
             r#"* First <glassware type="requirement" id="first--wip" />"#,
@@ -397,7 +406,8 @@ fn test_wire_up_multiple_files_updated() {
         .with_file(
             "design/more.md",
             r#"* Second <glassware type="requirement" id="second--wip" />"#,
-        )
+        );
+    let result = project
         .run_glassware_with_args(&["wire-up-annotations", "--format=json"])
         .assert_success()
         .wire_up_json()
@@ -424,7 +434,7 @@ fn test_wire_up_multiple_files_updated() {
 #[test]
 fn test_wire_up_prefix_only_reference_resolved() {
     // A prefix-only reference (no --wip suffix) should resolve to existing annotation
-    let result = TestProject::new()
+    let project = TestProject::new()
         .with_file(
             "design/reqs.md",
             r#"* Auth <glassware type="requirement" id="userauth--abc12345" />"#,
@@ -435,7 +445,8 @@ fn test_wire_up_prefix_only_reference_resolved() {
             // glassware[type="implementation", id="implauth--wip", requirements="requirement-userauth"]
             function authenticate() {}
         "#,
-        )
+        );
+    let result = project
         .run_glassware_with_args(&["wire-up-annotations", "--format=json"])
         .assert_success()
         .wire_up_json()
@@ -633,7 +644,7 @@ function doLogin() {}
 #[test]
 fn test_wire_up_wip_rewrites_glassware_end_annotations() {
     // WIP annotations should be rewired even if they are in glassware-end blocks
-    let result = TestProject::new()
+    let project = TestProject::new()
         .with_file(
             "src/main.rs",
             r#"
@@ -641,7 +652,8 @@ fn test_wire_up_wip_rewrites_glassware_end_annotations() {
             // fn do_something() {}
             // glassware-end[id="reqwip--wip"]
         "#,
-        )
+        );
+    let result = project
         .run_glassware_with_args(&["wire-up-annotations", "--format=json"])
         .assert_success()
         .wire_up_json()
@@ -676,7 +688,7 @@ fn test_wire_up_wip_rewrites_glassware_end_annotations() {
 #[test]
 fn test_wire_up_wip_rewrites_glassware_end_annotations_typescript() {
     // WIP annotations should be rewired even if they are in glassware-end blocks (TypeScript)
-    let result = TestProject::new()
+    let project = TestProject::new()
         .with_file(
             "src/main.ts",
             r#"
@@ -684,7 +696,8 @@ fn test_wire_up_wip_rewrites_glassware_end_annotations_typescript() {
             function doSomething() {}
             // glassware-end[id="reqwip--wip"]
         "#,
-        )
+        );
+    let result = project
         .run_glassware_with_args(&["wire-up-annotations", "--format=json"])
         .assert_success()
         .wire_up_json()

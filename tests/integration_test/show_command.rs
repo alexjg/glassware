@@ -2,14 +2,15 @@ use crate::TestProject;
 
 #[test]
 fn test_show_command_requirement() {
-    let output = TestProject::new()
+    let project = TestProject::new()
         .with_file(
             "design/test.md",
             r#"
             # Test Requirements
             * First requirement <glassware type="requirement" id="show-req-001" />
         "#,
-        )
+        );
+    let output = project
         .run_glassware_with_args(&["show", "show-req-001"])
         .assert_success();
 
@@ -30,7 +31,7 @@ fn test_show_command_requirement() {
 
 #[test]
 fn test_show_command_implementation() {
-    let output = TestProject::new()
+    let project = TestProject::new()
         .with_file(
             "design/reqs.md",
             r#"
@@ -45,7 +46,8 @@ fn test_show_command_implementation() {
                 console.log("test");
             }
         "#,
-        )
+        );
+    let output = project
         .run_glassware_with_args(&["show", "impl-x"])
         .assert_success();
 

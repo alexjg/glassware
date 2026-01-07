@@ -18,9 +18,9 @@ pub(crate) enum OutputFormat {
 #[derive(Debug, Clone, Copy, ValueEnum, Default)]
 pub(crate) enum CliGroupMode {
     /// Node appears only in the first matching group
-    #[default]
     Unique,
     /// Node appears in all matching groups
+    #[default]
     Duplicate,
 }
 
@@ -70,8 +70,8 @@ pub enum Commands {
         #[arg(long, value_enum, default_value = "text")]
         format: OutputFormat,
 
-        /// How to handle nodes that match multiple groups (default: unique)
-        #[arg(long, value_enum, default_value = "unique")]
+        /// How to handle nodes that match multiple groups (default: duplicate)
+        #[arg(long, value_enum, default_value = "duplicate")]
         group_mode: CliGroupMode,
     },
     /// Execute a named query from the configuration
@@ -87,8 +87,8 @@ pub enum Commands {
         #[arg(long)]
         group_by: Option<String>,
 
-        /// How to handle nodes that match multiple groups (default: unique)
-        #[arg(long, value_enum, default_value = "unique")]
+        /// How to handle nodes that match multiple groups (default: duplicate)
+        #[arg(long, value_enum, default_value = "duplicate")]
         group_mode: CliGroupMode,
     },
     /// Wire up WIP annotation IDs and references
@@ -110,27 +110,34 @@ pub enum Commands {
 }
 
 /// Run the init command: create a glassware.toml file.
+// glassware[type="implementation", id="init--a6e29610", requirements="requirement-cli-init--7450e121"]
 pub fn run_init_command(force: bool) -> anyhow::Result<i32> {
     let config_path = std::env::current_dir()?.join("glassware.toml");
 
+    // glassware-begin[type="implementation", id="init-throw-if-existing--17bfc3e3", requirements="requirement-cli-init-throw-if-existing--cd8dcfa1"]
     // Check if config already exists
     if config_path.exists() && !force {
         eprintln!("Error: glassware.toml already exists in this directory.");
         eprintln!("Use --force to overwrite.");
         return Ok(1);
     }
+    // glassware-end[id="init-throw-if-existing--17bfc3e3"]
 
     // Create default config
+    // glassware-begin[type="implementation", id="init-create-default-config--b2cfa7eb", requirements="requirement-cli-init-create-default-config--286dff67"]
     let config = Config::default_config();
 
     // Write to file
     config.write_to_file(&config_path)?;
+    // glassware-end[id="init-create-default-config--b2cfa7eb"]
 
+    // glassware-begin[id="init-force-overwrite--a4ff72fb", type="implementation", requirements="requirement-cli-init-force-overwrite--4a897c3b"]
     if force && config_path.exists() {
         println!("glassware.toml overwritten successfully.");
     } else {
         println!("glassware.toml created successfully.");
     }
+    // glassware-end[id="init-force-overwrite--a4ff72fb"]
     println!("\nNext steps:");
     println!("  1. Add annotations to your code (markdown or TypeScript files)");
     println!("  2. Run 'glassware query unmet-requirements' to see unimplemented requirements");

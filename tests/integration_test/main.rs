@@ -2,22 +2,23 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 use tempfile::TempDir;
 
-mod markdown_parser;
-mod rust_parser;
-mod typescript_parser;
-mod test_harness;
-mod query_grouping;
 mod diff_command;
-mod query_command;
-mod show_command;
 mod gitignore;
+mod init_command;
+mod markdown_parser;
+mod query_command;
+mod query_grouping;
+mod rust_parser;
+mod show_command;
+mod test_harness;
+mod typescript_parser;
 mod wire_up_command;
 
 use test_harness::TestProject;
 
+// glassware[id="cli-test-error-when-not-in-project-root--6fa0f4aa", type="test", tests="requirement-cli-project-root--4ad5ded0"]
 #[test]
-fn test_error_when_not_in_git_repo() {
-    // Create temp dir without git initialization or glassware.toml
+fn test_error_when_not_in_project_root() {
     let temp_dir = TempDir::new().expect("Failed to create temp dir");
     let temp_path = temp_dir.path();
 
@@ -107,4 +108,3 @@ fn test_partial_implementation() {
         .assert_stdout_contains("1 result")
         .assert_stdout_contains("req-b");
 }
-

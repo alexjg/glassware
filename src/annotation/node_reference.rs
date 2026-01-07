@@ -115,7 +115,10 @@ impl NodeReference {
         // e.g., "requirement-login" or "requirement"
         for node_type in &config.node_types {
             let type_str = node_type.to_string();
-            if s.eq_ignore_ascii_case(&type_str) || s.to_lowercase().starts_with(&format!("{}-", type_str.to_lowercase())) {
+            if s.eq_ignore_ascii_case(&type_str)
+                || s.to_lowercase()
+                    .starts_with(&format!("{}-", type_str.to_lowercase()))
+            {
                 // This looks like a prefix-only reference - parse it (will validate description requirement)
                 return Self::parse(s, config);
             }
@@ -382,6 +385,16 @@ mod tests {
     }
 
     #[test]
+    fn test_parse_implicit_wip() {
+        let config = test_config();
+        let r = NodeReference::parse("requirement-login", &config).unwrap();
+        assert!(r.is_wip());
+        assert_eq!(r.node_type().to_string(), "requirement");
+        assert_eq!(r.description(), Some("login"));
+        assert_eq!(r.prefix(), "requirement-login");
+    }
+
+    #[test]
     fn test_parse_wip_with_description() {
         let config = test_config();
         let r = NodeReference::parse("requirement-login--wip", &config).unwrap();
@@ -431,6 +444,16 @@ mod tests {
         assert_eq!(r.node_type().to_string(), "requirement");
         assert_eq!(r.description(), None);
         assert_eq!(r.id().unwrap().to_string(), "a1b2c3d4");
+    }
+
+    #[test]
+    fn test_invalid_description() {
+        let values = vec!["requirement-lo_gin--wip", "requirement-log_in--a1b2c3d4"];
+        let config = test_config();
+        for value in values {
+            let result = NodeReference::parse(value, &config);
+            assert!(result.is_err());
+        }
     }
 
     #[test]

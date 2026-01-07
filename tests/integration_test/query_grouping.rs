@@ -1,5 +1,6 @@
 use crate::TestProject;
 
+// glassware[id="cli-test-query-grouped-by-cli-flag-json--8116b4ab", type="test", tests="requirement-cli-query-group-by-flag--27fde496"]
 #[test]
 fn test_query_grouped_by_cli_flag_json() {
     // Test grouping implementations by their requirements using CLI flag
@@ -33,6 +34,7 @@ fn test_query_grouped_by_cli_flag_json() {
         .assert_group_contains_member("req-2", "impl-2");
 }
 
+// glassware[id="cli-test-query-grouped-text-output--d0e27ceb", type="test", tests="requirement-cli-query-text-grouped-output--e43d1e8b"]
 #[test]
 fn test_query_grouped_text_output() {
     // Test grouped text output shows group headers
@@ -60,6 +62,7 @@ fn test_query_grouped_text_output() {
         .assert_stdout_contains("1 result(s) in 1 group(s)");
 }
 
+// glassware[id="cli-test-query-grouped-mode-duplicate--0debc045", type="test", tests="requirement-cli-query-group-mode-duplicate--7575de82"]
 #[test]
 fn test_query_grouped_mode_duplicate() {
     // Test that duplicate mode shows node in multiple groups
@@ -89,6 +92,7 @@ fn test_query_grouped_mode_duplicate() {
         .assert_group_contains_member("req-2", "impl-both");
 }
 
+// glassware[id="cli-test-query-grouped-mode-unique--2ccec2b7", type="test", tests="requirement-cli-query-group-mode-unique--811a75a1"]
 #[test]
 fn test_query_grouped_mode_unique() {
     // Test that unique mode shows node in only first matching group
@@ -115,6 +119,7 @@ fn test_query_grouped_mode_unique() {
         .assert_group_count(1);
 }
 
+// glassware[id="cli-test-query-grouped-from-config--9b864297", type="test", tests="requirement-cli-query-group-by-inherit--a3f0c429"]
 #[test]
 fn test_query_grouped_from_config() {
     // Test that group_by in config works without CLI flag
@@ -154,6 +159,7 @@ fn test_query_grouped_from_config() {
         .assert_stdout_contains("\"req-1\"");
 }
 
+// glassware[id="cli-test-query-grouped-cli-overrides-config--e5d00008", type="test", tests="requirement-cli-query-group-by-override--79c527e4"]
 #[test]
 fn test_query_grouped_cli_overrides_config() {
     // Test that CLI --group-by overrides config group_by
@@ -217,6 +223,72 @@ fn test_query_grouped_ungrouped_nodes() {
         .assert_total_count(1)
         .assert_group_count(1)
         .assert_has_ungrouped(1);
+}
+
+// glassware[id="cli-test-query-invalid-group-by--029c3741", type="test", tests="requirement-cli-query-invalid-group-by--4a5f384d"]
+#[test]
+fn test_query_invalid_group_by() {
+    // Invalid group-by path expression should fail
+    TestProject::new()
+        .with_file(
+            "design/reqs.md",
+            r#"
+            # Requirements
+            * First requirement <glassware type="requirement" id="req-1" />
+        "#,
+        )
+        .run_glassware_with_args(&["query", "unmet-requirements", "--group-by", "not.a.valid.path"])
+        .assert_failure()
+        .assert_stderr_contains("Invalid");
+}
+
+// glassware[id="cli-test-query-invalid-group-mode--47a245a4", type="test", tests="requirement-cli-query-invalid-group-mode--0c419e55"]
+#[test]
+fn test_query_invalid_group_mode() {
+    // Invalid group-mode value should fail
+    TestProject::new()
+        .with_file(
+            "design/reqs.md",
+            r#"
+            # Requirements
+            * First requirement <glassware type="requirement" id="req-1" />
+        "#,
+        )
+        .run_glassware_with_args(&["query", "unmet-requirements", "--group-by", "outgoing.implements", "--group-mode", "invalid"])
+        .assert_failure()
+        .assert_stderr_contains("invalid");
+}
+
+// glassware[id="cli-test-query-group-mode-default--1a712648", type="test", tests="requirement-cli-query-group-mode-default--718c99b4"]
+#[test]
+fn test_query_group_mode_default_is_duplicate() {
+    // Without --group-mode flag, default should be duplicate mode
+    // (node appears in multiple groups if it matches multiple)
+    TestProject::new()
+        .with_file(
+            "design/reqs.md",
+            r#"
+            # Requirements
+            * First requirement <glassware type="requirement" id="req-1" />
+            * Second requirement <glassware type="requirement" id="req-2" />
+        "#,
+        )
+        .with_file(
+            "src/impl.ts",
+            r#"
+            // glassware[type="implementation", id="impl-both", requirements="req-1,req-2"]
+            function implBoth() {}
+        "#,
+        )
+        // Don't specify --group-mode, should default to duplicate
+        .query_grouped_json("impls", "outgoing.implements")
+        .assert_query_name("impls")
+        .assert_group_count(2)
+        // In duplicate mode (the default), impl-both appears in both groups
+        .assert_group_has_members("req-1", 1)
+        .assert_group_has_members("req-2", 1)
+        .assert_group_contains_member("req-1", "impl-both")
+        .assert_group_contains_member("req-2", "impl-both");
 }
 
 #[test]
