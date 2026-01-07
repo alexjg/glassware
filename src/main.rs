@@ -12,9 +12,10 @@ use clap::Parser;
 
 use cli::Cli;
 use config::Config;
+use tracing_subscriber::EnvFilter;
 
 fn main() {
-    tracing_subscriber::fmt().init();
+    tracing_subscriber::fmt().with_env_filter(EnvFilter::from_default_env()).init();
     // Parse CLI args (validates flags/options)
     let cli = Cli::parse();
 
