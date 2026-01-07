@@ -282,6 +282,48 @@ fn test_rust_multi_line_region() {
 }
 
 #[test]
+fn test_rust_region_inside_function_body() {
+    // Test that glassware-begin/end regions inside function bodies are recognized,
+    // and that annotations inside string literals are ignored.
+    TestProject::new()
+        .with_file(
+            "design/reqs.md",
+            r#"
+            * Must validate input <glassware type="requirement" id="req-validate" />
+        "#,
+        )
+        .with_file(
+            "src/validator.rs",
+            r##"
+            fn validate(input: &str) -> Result<(), String> {
+                // glassware-begin[type="implementation", id="impl-validate", requirements="req-validate"]
+                if input.is_empty() {
+                    return Err("Input cannot be empty".to_string());
+                }
+
+                // This string contains a fake annotation that should be ignored
+                let _example = r#"
+                    // glassware-begin[type="implementation", id="fake-impl"]
+                    This is just example text
+                    // glassware-end[id="fake-impl"]
+                "#;
+
+                Ok(())
+                // glassware-end[id="impl-validate"]
+            }
+        "##,
+        )
+        .run_glassware()
+        .assert_success()
+        .assert_stdout_contains("No results")
+        .show_annotation("impl-validate")
+        .assert_id("impl-validate")
+        .assert_type("implementation")
+        .assert_has_requirement("req-validate")
+        .assert_lines(2, 15); // From glassware-begin to glassware-end
+}
+
+#[test]
 fn test_rust_multiple_requirements() {
     TestProject::new()
         .with_file(

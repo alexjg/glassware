@@ -313,6 +313,10 @@ fn process_nested_items(
     config: &Config,
 ) -> Result<(), ParserError> {
     match item {
+        syn::Item::Fn(item_fn) => {
+            // Scan inside function body for glassware-begin/end regions
+            process_function_body(source, path, &item_fn.block, annotations, open_regions, config)?;
+        }
         syn::Item::Impl(item_impl) => {
             process_impl_items(source, path, item_impl, annotations, open_regions, config)?;
         }
@@ -334,6 +338,132 @@ fn process_nested_items(
         _ => {}
     }
     Ok(())
+}
+
+/// Process a function body for glassware-begin/end region markers.
+fn process_function_body(
+    source: &str,
+    path: &Path,
+    block: &syn::Block,
+    annotations: &mut Vec<Annotation>,
+    open_regions: &mut HashMap<IdAttribute, Region>,
+    config: &Config,
+) -> Result<(), ParserError> {
+    let block_span = block.brace_token.span.join();
+    let body_start = block_span.byte_range().start + 1; // Skip opening brace
+    let body_end = block_span.byte_range().end - 1; // Skip closing brace
+
+    if body_start >= body_end {
+        return Ok(());
+    }
+
+    // Collect spans of all string literals in the block to skip them
+    let string_spans = collect_string_literal_spans(block);
+
+    let body = &source[body_start..body_end];
+    let body_start_line = byte_offset_to_line(source, body_start);
+
+    // Scan for glassware-begin/end markers
+    for (line_num, line, line_byte_offset) in LinesWithOffsets::new(body, body_start_line, body_start) {
+        // Skip if this line's byte offset is inside a string literal
+        if is_inside_string_literal(line_byte_offset, &string_spans) {
+            continue;
+        }
+        // Check for glassware-begin
+        if let Some(captures) = BEGIN_PATTERN.captures(line) {
+            let (attrs_str, attrs_byte_offset) = extract_attrs_with_offset(&captures, line_byte_offset);
+            let (node_type, id, attributes) =
+                parse_quoted_attributes(path, line_num, attrs_str, attrs_byte_offset)?;
+
+            if open_regions.contains_key(&id.value) {
+                return Err(ParserError::ParseError {
+                    file: path.display().to_string(),
+                    message: format!(
+                        "Duplicate glassware-begin with id '{}' at line {}",
+                        id.value.to_source_string(), line_num
+                    ),
+                });
+            }
+
+            let start_column = line.find("//").unwrap_or(0);
+
+            let id_key = id.value.clone();
+            open_regions.insert(
+                id_key,
+                Region {
+                    id,
+                    node_type,
+                    attributes,
+                    start_line: line_num,
+                    start_column,
+                },
+            );
+        }
+        // Check for glassware-end
+        else if let Some(captures) = END_PATTERN.captures(line) {
+            let end_attrs = captures.get(1).unwrap().as_str();
+            let (end_id_str, end_id) = parse_end_id(path, line_num, end_attrs)?;
+
+            if let Some(region) = open_regions.remove(&end_id) {
+                let end_column =
+                    line.find("//").unwrap_or(0) + line[line.find("//").unwrap_or(0)..].len();
+
+                annotations.push(Annotation::from_parsed(
+                    region.id,
+                    region.node_type,
+                    SourceLocation {
+                        file_path: path.to_path_buf(),
+                        start_line: region.start_line,
+                        end_line: line_num,
+                        start_column: region.start_column,
+                        end_column,
+                    },
+                    region.attributes,
+                    config,
+                )?);
+            } else {
+                return Err(ParserError::ParseError {
+                    file: path.display().to_string(),
+                    message: format!(
+                        "glassware-end[id=\"{}\"] at line {} has no matching glassware-begin",
+                        end_id_str, line_num
+                    ),
+                });
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// Collect byte ranges of all string literals in a block.
+fn collect_string_literal_spans(block: &syn::Block) -> Vec<std::ops::Range<usize>> {
+    use syn::visit::Visit;
+
+    struct StringLiteralVisitor {
+        spans: Vec<std::ops::Range<usize>>,
+    }
+
+    impl<'ast> Visit<'ast> for StringLiteralVisitor {
+        fn visit_lit_str(&mut self, node: &'ast syn::LitStr) {
+            self.spans.push(node.span().byte_range());
+        }
+
+        fn visit_expr_macro(&mut self, node: &'ast syn::ExprMacro) {
+            // Include macro invocations that might contain string-like content
+            // (e.g., format!, println!, etc.)
+            self.spans.push(node.span().byte_range());
+        }
+    }
+
+    let mut visitor = StringLiteralVisitor { spans: Vec::new() };
+    visitor.visit_block(block);
+    visitor.spans
+}
+
+/// Check if a byte offset is inside any of the given string literal spans.
+fn is_inside_string_literal(offset: usize, spans: &[std::ops::Range<usize>]) -> bool {
+    spans.iter().any(|span| offset >= span.start && offset < span.end)
 }
 
 /// Process items within an impl block.
