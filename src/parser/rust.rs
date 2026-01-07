@@ -83,33 +83,9 @@ pub fn parse_rust_file(path: &Path, config: &Config) -> Result<Vec<Annotation>, 
         message: format!("Rust parsing failed: {}", e),
     })?;
 
-    let mut annotations = Vec::new();
-    let mut open_regions: HashMap<IdAttribute, Region> = HashMap::new();
-
-    // Process top-level items
-    process_items(
-        &source,
-        path,
-        &file.items,
-        0,
-        source.len(),
-        &mut annotations,
-        &mut open_regions,
-        config,
-    )?;
-
-    // Check for unmatched glassware-begin
-    if let Some((id_attr, region)) = open_regions.into_iter().next() {
-        return Err(ParserError::ParseError {
-            file: path.display().to_string(),
-            message: format!(
-                "Unmatched glassware-begin for id '{}' at line {}",
-                id_attr.to_source_string(), region.start_line
-            ),
-        });
-    }
-
-    Ok(annotations)
+    let mut parser = RustParser::new(&source, path, config);
+    parser.process_items(&file.items, 0, source.len())?;
+    parser.finish()
 }
 
 /// Represents a region being tracked for glassware-begin/end matching.
@@ -122,113 +98,451 @@ struct Region {
     start_column: usize,
 }
 
-/// Process a list of items, extracting annotations from gaps between them.
-/// `end_bound` limits how far we scan for trailing content (use source.len() for top-level).
-fn process_items(
-    source: &str,
-    path: &Path,
-    items: &[syn::Item],
-    mut cursor: usize,
-    end_bound: usize,
-    annotations: &mut Vec<Annotation>,
-    open_regions: &mut HashMap<IdAttribute, Region>,
-    config: &Config,
-) -> Result<(), ParserError> {
-    for item in items {
-        let item_span = item.span();
+/// Stateful parser for extracting glassware annotations from Rust source code.
+struct RustParser<'a> {
+    source: &'a str,
+    path: &'a Path,
+    config: &'a Config,
+    annotations: Vec<Annotation>,
+    open_regions: HashMap<IdAttribute, Region>,
+}
+
+impl<'a> RustParser<'a> {
+    fn new(source: &'a str, path: &'a Path, config: &'a Config) -> Self {
+        Self {
+            source,
+            path,
+            config,
+            annotations: Vec::new(),
+            open_regions: HashMap::new(),
+        }
+    }
+
+    /// Finish parsing and return the collected annotations.
+    /// Returns an error if there are any unmatched glassware-begin markers.
+    fn finish(self) -> Result<Vec<Annotation>, ParserError> {
+        if let Some((id_attr, region)) = self.open_regions.into_iter().next() {
+            return Err(ParserError::ParseError {
+                file: self.path.display().to_string(),
+                message: format!(
+                    "Unmatched glassware-begin for id '{}' at line {}",
+                    id_attr.to_source_string(),
+                    region.start_line
+                ),
+            });
+        }
+        Ok(self.annotations)
+    }
+
+    /// Process a list of items, extracting annotations from gaps between them.
+    /// `end_bound` limits how far we scan for trailing content (use source.len() for top-level).
+    fn process_items(&mut self, items: &[syn::Item], mut cursor: usize, end_bound: usize) -> Result<(), ParserError> {
+        for item in items {
+            let item_span = item.span();
+            let item_start = item_span.byte_range().start;
+            let item_end = item_span.byte_range().end;
+
+            // Extract the gap before this item
+            if cursor < item_start {
+                let gap = &self.source[cursor..item_start];
+                let gap_start_line = self.byte_offset_to_line(cursor);
+                self.process_gap(gap, gap_start_line, cursor, item_span, None)?;
+            }
+
+            // Check for annotations between doc comments and the item definition
+            self.process_doc_comment_gap(item_span, get_item_body_start(item))?;
+
+            // Recursively process nested items
+            self.process_nested_items(item)?;
+
+            cursor = item_end;
+        }
+
+        // Process any remaining gap after the last item (for trailing glassware-end markers).
+        // IMPORTANT: Use end_bound, not source.len() - for nested containers (mod, impl, etc.)
+        // we must not scan past the container's closing brace into unrelated code.
+        if cursor < end_bound {
+            let gap = &self.source[cursor..end_bound];
+            let gap_start_line = self.byte_offset_to_line(cursor);
+            self.process_trailing_gap(gap, gap_start_line, cursor, None)?;
+        }
+
+        Ok(())
+    }
+
+    /// Process the gap between doc comments/attributes and an item definition.
+    /// This handles annotations placed after doc comments but before the item:
+    /// ```rust
+    /// /// Doc comment
+    /// // glassware[type="implementation", id="foo"]
+    /// pub fn foo() {}
+    /// ```
+    fn process_doc_comment_gap(&mut self, item_span: Span, body_start: usize) -> Result<(), ParserError> {
         let item_start = item_span.byte_range().start;
-        let item_end = item_span.byte_range().end;
 
-        // Extract the gap before this item
-        if cursor < item_start {
-            let gap = &source[cursor..item_start];
-            let gap_start_line = byte_offset_to_line(source, cursor);
-            process_gap(
-                gap,
-                gap_start_line,
-                cursor, // byte offset where gap starts
-                path,
-                item_span,
-                annotations,
-                open_regions,
-                config,
-            )?;
+        // If body starts at the same place as the item, there's no doc comment gap
+        if body_start <= item_start {
+            return Ok(());
         }
 
-        // Check for annotations between doc comments and the item definition
-        // (e.g., /// doc comment \n // glassware[...] \n pub fn foo())
-        process_doc_comment_gap(source, path, item, annotations, open_regions, config)?;
+        // Scan the gap between item start and body start
+        let gap = &self.source[item_start..body_start];
+        let gap_start_line = self.byte_offset_to_line(item_start);
 
-        // Recursively process nested items
-        process_nested_items(source, path, item, annotations, open_regions, config)?;
+        // We only look for single-line annotations here (not begin/end regions)
+        for (line_num, line, line_byte_offset) in LinesWithOffsets::new(gap, gap_start_line, item_start) {
+            // Skip doc comments themselves
+            if line.trim_start().starts_with("///") || line.trim_start().starts_with("//!") {
+                continue;
+            }
 
-        cursor = item_end;
+            // Check for single-line annotation
+            if let Some(captures) = SINGLE_PATTERN.captures(line) {
+                let (attrs_str, attrs_byte_offset) = extract_attrs_with_offset(&captures, line_byte_offset);
+                let (node_type, id, attributes) =
+                    parse_quoted_attributes(self.path, line_num, attrs_str, attrs_byte_offset)?;
+
+                let location = span_to_location(item_span, self.path);
+
+                self.annotations.push(Annotation::from_parsed(id, node_type, location, attributes, self.config)?);
+            }
+        }
+
+        Ok(())
     }
 
-    // Process any remaining gap after the last item (for trailing glassware-end markers).
-    // IMPORTANT: Use end_bound, not source.len() - for nested containers (mod, impl, etc.)
-    // we must not scan past the container's closing brace into unrelated code.
-    if cursor < end_bound {
-        let gap = &source[cursor..end_bound];
-        let gap_start_line = byte_offset_to_line(source, cursor);
-        // For trailing gap, we don't have a following item, so we can only process end markers
-        process_trailing_gap(gap, gap_start_line, cursor, path, annotations, open_regions, config)?;
+    /// Process nested items within container items (impl, trait, mod, extern).
+    fn process_nested_items(&mut self, item: &syn::Item) -> Result<(), ParserError> {
+        match item {
+            syn::Item::Fn(item_fn) => {
+                self.process_function_body(&item_fn.block)?;
+            }
+            syn::Item::Impl(item_impl) => {
+                self.process_impl_items(item_impl)?;
+            }
+            syn::Item::Trait(item_trait) => {
+                self.process_trait_items(item_trait)?;
+            }
+            syn::Item::Mod(item_mod) => {
+                if let Some((_, items)) = &item_mod.content {
+                    let mod_span = item_mod.span();
+                    let brace_start = find_brace_content_start(self.source, mod_span.byte_range().start);
+                    let mod_end = mod_span.byte_range().end;
+                    self.process_items(items, brace_start, mod_end)?;
+                }
+            }
+            syn::Item::ForeignMod(item_foreign) => {
+                self.process_foreign_items(item_foreign)?;
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
-    Ok(())
+    /// Process a function body for glassware annotations and nested items.
+    fn process_function_body(&mut self, block: &syn::Block) -> Result<(), ParserError> {
+        let string_spans = collect_string_literal_spans(block);
+        self.process_block_items(block, Some(&string_spans))
+    }
+
+    /// Process nested items inside a block (e.g., functions defined inside functions).
+    fn process_block_items(
+        &mut self,
+        block: &syn::Block,
+        string_spans: Option<&[std::ops::Range<usize>]>,
+    ) -> Result<(), ParserError> {
+        let block_span = block.brace_token.span.join();
+        let start_cursor = block_span.byte_range().start + 1; // Skip opening brace
+        let end_bound = block_span.byte_range().end;
+
+        // Extract Item statements from the block
+        let items: Vec<_> = block
+            .stmts
+            .iter()
+            .filter_map(|stmt| {
+                if let syn::Stmt::Item(item) = stmt {
+                    Some(item)
+                } else {
+                    None
+                }
+            })
+            .collect();
+
+        self.process_item_sequence(
+            items.into_iter(),
+            start_cursor,
+            end_bound,
+            get_item_body_start,
+            |parser, item| parser.process_nested_items(item),
+            string_spans,
+        )
+    }
+
+    /// Process items within an impl block.
+    fn process_impl_items(&mut self, item_impl: &syn::ItemImpl) -> Result<(), ParserError> {
+        let start_cursor = find_brace_content_start(self.source, item_impl.span().byte_range().start);
+        let end_bound = item_impl.span().byte_range().end;
+
+        self.process_item_sequence(
+            item_impl.items.iter(),
+            start_cursor,
+            end_bound,
+            get_impl_item_body_start,
+            |parser, impl_item| {
+                if let syn::ImplItem::Fn(method) = impl_item {
+                    parser.process_function_body(&method.block)?;
+                }
+                Ok(())
+            },
+            None,
+        )
+    }
+
+    /// Process items within a trait block.
+    fn process_trait_items(&mut self, item_trait: &syn::ItemTrait) -> Result<(), ParserError> {
+        let start_cursor = find_brace_content_start(self.source, item_trait.span().byte_range().start);
+        let end_bound = item_trait.span().byte_range().end;
+
+        self.process_item_sequence(
+            item_trait.items.iter(),
+            start_cursor,
+            end_bound,
+            get_trait_item_body_start,
+            |parser, trait_item| {
+                if let syn::TraitItem::Fn(method) = trait_item {
+                    if let Some(block) = &method.default {
+                        parser.process_function_body(block)?;
+                    }
+                }
+                Ok(())
+            },
+            None,
+        )
+    }
+
+    /// Process items within an extern block.
+    fn process_foreign_items(&mut self, item_foreign: &syn::ItemForeignMod) -> Result<(), ParserError> {
+        let start_cursor = find_brace_content_start(self.source, item_foreign.span().byte_range().start);
+        let end_bound = item_foreign.span().byte_range().end;
+
+        self.process_item_sequence(
+            item_foreign.items.iter(),
+            start_cursor,
+            end_bound,
+            get_foreign_item_body_start,
+            |_, _| Ok(()),
+            None,
+        )
+    }
+
+    /// Generic helper for processing a sequence of items within a container.
+    fn process_item_sequence<'b, I, T, F>(
+        &mut self,
+        items: I,
+        start_cursor: usize,
+        end_bound: usize,
+        get_body_start: impl Fn(&T) -> usize,
+        mut process_nested: F,
+        string_spans: Option<&[std::ops::Range<usize>]>,
+    ) -> Result<(), ParserError>
+    where
+        I: Iterator<Item = &'b T>,
+        T: Spanned + 'b,
+        F: FnMut(&mut Self, &T) -> Result<(), ParserError>,
+    {
+        let mut cursor = start_cursor;
+
+        for item in items {
+            let item_span = item.span();
+            let item_start = item_span.byte_range().start;
+            let item_end = item_span.byte_range().end;
+
+            if cursor < item_start {
+                let gap = &self.source[cursor..item_start];
+                let gap_start_line = self.byte_offset_to_line(cursor);
+                self.process_gap(gap, gap_start_line, cursor, item_span, string_spans)?;
+            }
+
+            self.process_doc_comment_gap(item_span, get_body_start(item))?;
+            process_nested(self, item)?;
+
+            cursor = item_end;
+        }
+
+        if cursor < end_bound {
+            let gap = &self.source[cursor..end_bound];
+            let gap_start_line = self.byte_offset_to_line(cursor);
+            self.process_trailing_gap(gap, gap_start_line, cursor, string_spans)?;
+        }
+
+        Ok(())
+    }
+
+    /// Process a gap between items, looking for glassware annotations.
+    fn process_gap(
+        &mut self,
+        gap: &str,
+        gap_start_line: usize,
+        gap_byte_offset: usize,
+        following_item_span: Span,
+        string_spans: Option<&[std::ops::Range<usize>]>,
+    ) -> Result<(), ParserError> {
+        for (line_num, line, line_byte_offset) in
+            LinesWithOffsets::new(gap, gap_start_line, gap_byte_offset)
+        {
+            if let Some(spans) = string_spans {
+                if is_inside_string_literal(line_byte_offset, spans) {
+                    continue;
+                }
+            }
+
+            if DOC_COMMENT_PATTERN.is_match(line) {
+                tracing::warn!(
+                    "{}:{}: glassware annotation found in doc comment - use // instead of /// or //!",
+                    self.path.display(),
+                    line_num
+                );
+                continue;
+            }
+
+            if let Some(captures) = BEGIN_PATTERN.captures(line) {
+                self.handle_begin_marker(&captures, line, line_num, line_byte_offset)?;
+            } else if let Some(captures) = END_PATTERN.captures(line) {
+                self.handle_end_marker(&captures, line, line_num)?;
+            } else if let Some(captures) = SINGLE_PATTERN.captures(line) {
+                let (attrs_str, attrs_byte_offset) =
+                    extract_attrs_with_offset(&captures, line_byte_offset);
+                let (node_type, id, attributes) =
+                    parse_quoted_attributes(self.path, line_num, attrs_str, attrs_byte_offset)?;
+                let location = span_to_location(following_item_span, self.path);
+                self.annotations.push(Annotation::from_parsed(
+                    id, node_type, location, attributes, self.config,
+                )?);
+            }
+        }
+        Ok(())
+    }
+
+    /// Process trailing gap after all items.
+    fn process_trailing_gap(
+        &mut self,
+        gap: &str,
+        gap_start_line: usize,
+        gap_byte_offset: usize,
+        string_spans: Option<&[std::ops::Range<usize>]>,
+    ) -> Result<(), ParserError> {
+        for (line_num, line, line_byte_offset) in
+            LinesWithOffsets::new(gap, gap_start_line, gap_byte_offset)
+        {
+            if let Some(spans) = string_spans {
+                if is_inside_string_literal(line_byte_offset, spans) {
+                    continue;
+                }
+            }
+
+            if let Some(captures) = BEGIN_PATTERN.captures(line) {
+                self.handle_begin_marker(&captures, line, line_num, line_byte_offset)?;
+            } else if let Some(captures) = END_PATTERN.captures(line) {
+                self.handle_end_marker(&captures, line, line_num)?;
+            } else if SINGLE_PATTERN.is_match(line) {
+                return Err(ParserError::AnnotationWithoutStatement {
+                    file: self.path.display().to_string(),
+                    line: line_num,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Handle a glassware-begin marker.
+    fn handle_begin_marker(
+        &mut self,
+        captures: &regex::Captures,
+        line: &str,
+        line_num: usize,
+        line_byte_offset: usize,
+    ) -> Result<(), ParserError> {
+        let (attrs_str, attrs_byte_offset) = extract_attrs_with_offset(captures, line_byte_offset);
+        let (node_type, id, attributes) =
+            parse_quoted_attributes(self.path, line_num, attrs_str, attrs_byte_offset)?;
+
+        if self.open_regions.contains_key(&id.value) {
+            return Err(ParserError::ParseError {
+                file: self.path.display().to_string(),
+                message: format!(
+                    "Duplicate glassware-begin with id '{}' at line {}",
+                    id.value.to_source_string(),
+                    line_num
+                ),
+            });
+        }
+
+        let start_column = line.find("//").unwrap_or(0);
+        let id_key = id.value.clone();
+        self.open_regions.insert(
+            id_key,
+            Region {
+                id,
+                node_type,
+                attributes,
+                start_line: line_num,
+                start_column,
+            },
+        );
+        Ok(())
+    }
+
+    /// Handle a glassware-end marker.
+    fn handle_end_marker(
+        &mut self,
+        captures: &regex::Captures,
+        line: &str,
+        line_num: usize,
+    ) -> Result<(), ParserError> {
+        let end_attrs = captures.get(1).unwrap().as_str();
+        let (end_id_str, end_id) = parse_end_id(self.path, line_num, end_attrs)?;
+
+        if let Some(region) = self.open_regions.remove(&end_id) {
+            let end_column =
+                line.find("//").unwrap_or(0) + line[line.find("//").unwrap_or(0)..].len();
+
+            self.annotations.push(Annotation::from_parsed(
+                region.id,
+                region.node_type,
+                SourceLocation {
+                    file_path: self.path.to_path_buf(),
+                    start_line: region.start_line,
+                    end_line: line_num,
+                    start_column: region.start_column,
+                    end_column,
+                },
+                region.attributes,
+                self.config,
+            )?);
+        } else {
+            return Err(ParserError::ParseError {
+                file: self.path.display().to_string(),
+                message: format!(
+                    "glassware-end[id=\"{}\"] at line {} has no matching glassware-begin",
+                    end_id_str, line_num
+                ),
+            });
+        }
+        Ok(())
+    }
+
+    /// Convert a byte offset to a line number (0-indexed).
+    fn byte_offset_to_line(&self, offset: usize) -> usize {
+        self.source[..offset.min(self.source.len())]
+            .chars()
+            .filter(|&c| c == '\n')
+            .count()
+    }
 }
 
-/// Process the gap between doc comments/attributes and the item definition.
-/// This handles annotations placed after doc comments but before the item:
-/// ```rust
-/// /// Doc comment
-/// // glassware[type="implementation", id="foo"]
-/// pub fn foo() {}
-/// ```
-fn process_doc_comment_gap(
-    source: &str,
-    path: &Path,
-    item: &syn::Item,
-    annotations: &mut Vec<Annotation>,
-    open_regions: &mut HashMap<IdAttribute, Region>,
-    config: &Config,
-) -> Result<(), ParserError> {
-    let item_span = item.span();
-    let item_start = item_span.byte_range().start;
-
-    // Get the start of the item's "body" (after doc comments/attributes)
-    let body_start = get_item_body_start(item);
-
-    // If body starts at the same place as the item, there's no doc comment gap
-    if body_start <= item_start {
-        return Ok(());
-    }
-
-    // Scan the gap between item start and body start
-    let gap = &source[item_start..body_start];
-    let gap_start_line = byte_offset_to_line(source, item_start);
-
-    // We only look for single-line annotations here (not begin/end regions)
-    for (line_num, line, line_byte_offset) in LinesWithOffsets::new(gap, gap_start_line, item_start) {
-        // Skip doc comments themselves
-        if line.trim_start().starts_with("///") || line.trim_start().starts_with("//!") {
-            continue;
-        }
-
-        // Check for single-line annotation
-        if let Some(captures) = SINGLE_PATTERN.captures(line) {
-            let (attrs_str, attrs_byte_offset) = extract_attrs_with_offset(&captures, line_byte_offset);
-            let (node_type, id, attributes) =
-                parse_quoted_attributes(path, line_num, attrs_str, attrs_byte_offset)?;
-
-            let location = span_to_location(item_span, path);
-
-            annotations.push(Annotation::from_parsed(id, node_type, location, attributes, config)?);
-        }
-    }
-
-    Ok(())
-}
+// ============================================================================
+// Helper functions (don't need parser state)
+// ============================================================================
 
 /// Get the byte offset where an item's "body" starts (after doc comments/attributes).
 fn get_item_body_start(item: &syn::Item) -> usize {
@@ -303,137 +617,33 @@ fn get_item_body_start(item: &syn::Item) -> usize {
     }
 }
 
-/// Process nested items within container items (impl, trait, mod, extern).
-fn process_nested_items(
-    source: &str,
-    path: &Path,
-    item: &syn::Item,
-    annotations: &mut Vec<Annotation>,
-    open_regions: &mut HashMap<IdAttribute, Region>,
-    config: &Config,
-) -> Result<(), ParserError> {
-    match item {
-        syn::Item::Fn(item_fn) => {
-            // Scan inside function body for glassware-begin/end regions
-            process_function_body(source, path, &item_fn.block, annotations, open_regions, config)?;
-        }
-        syn::Item::Impl(item_impl) => {
-            process_impl_items(source, path, item_impl, annotations, open_regions, config)?;
-        }
-        syn::Item::Trait(item_trait) => {
-            process_trait_items(source, path, item_trait, annotations, open_regions, config)?;
-        }
-        syn::Item::Mod(item_mod) => {
-            if let Some((_, items)) = &item_mod.content {
-                // Inline module - find the opening brace position
-                let mod_span = item_mod.span();
-                let brace_start = find_brace_content_start(source, mod_span.byte_range().start);
-                let mod_end = mod_span.byte_range().end;
-                process_items(source, path, items, brace_start, mod_end, annotations, open_regions, config)?;
-            }
-        }
-        syn::Item::ForeignMod(item_foreign) => {
-            process_foreign_items(source, path, item_foreign, annotations, open_regions, config)?;
-        }
-        _ => {}
-    }
-    Ok(())
-}
-
-/// Process a function body for glassware-begin/end region markers.
-fn process_function_body(
-    source: &str,
-    path: &Path,
-    block: &syn::Block,
-    annotations: &mut Vec<Annotation>,
-    open_regions: &mut HashMap<IdAttribute, Region>,
-    config: &Config,
-) -> Result<(), ParserError> {
-    let block_span = block.brace_token.span.join();
-    let body_start = block_span.byte_range().start + 1; // Skip opening brace
-    let body_end = block_span.byte_range().end - 1; // Skip closing brace
-
-    if body_start >= body_end {
-        return Ok(());
-    }
-
-    // Collect spans of all string literals in the block to skip them
-    let string_spans = collect_string_literal_spans(block);
-
-    let body = &source[body_start..body_end];
-    let body_start_line = byte_offset_to_line(source, body_start);
-
-    // Scan for glassware-begin/end markers
-    for (line_num, line, line_byte_offset) in LinesWithOffsets::new(body, body_start_line, body_start) {
-        // Skip if this line's byte offset is inside a string literal
-        if is_inside_string_literal(line_byte_offset, &string_spans) {
-            continue;
-        }
-        // Check for glassware-begin
-        if let Some(captures) = BEGIN_PATTERN.captures(line) {
-            let (attrs_str, attrs_byte_offset) = extract_attrs_with_offset(&captures, line_byte_offset);
-            let (node_type, id, attributes) =
-                parse_quoted_attributes(path, line_num, attrs_str, attrs_byte_offset)?;
-
-            if open_regions.contains_key(&id.value) {
-                return Err(ParserError::ParseError {
-                    file: path.display().to_string(),
-                    message: format!(
-                        "Duplicate glassware-begin with id '{}' at line {}",
-                        id.value.to_source_string(), line_num
-                    ),
-                });
-            }
-
-            let start_column = line.find("//").unwrap_or(0);
-
-            let id_key = id.value.clone();
-            open_regions.insert(
-                id_key,
-                Region {
-                    id,
-                    node_type,
-                    attributes,
-                    start_line: line_num,
-                    start_column,
-                },
-            );
-        }
-        // Check for glassware-end
-        else if let Some(captures) = END_PATTERN.captures(line) {
-            let end_attrs = captures.get(1).unwrap().as_str();
-            let (end_id_str, end_id) = parse_end_id(path, line_num, end_attrs)?;
-
-            if let Some(region) = open_regions.remove(&end_id) {
-                let end_column =
-                    line.find("//").unwrap_or(0) + line[line.find("//").unwrap_or(0)..].len();
-
-                annotations.push(Annotation::from_parsed(
-                    region.id,
-                    region.node_type,
-                    SourceLocation {
-                        file_path: path.to_path_buf(),
-                        start_line: region.start_line,
-                        end_line: line_num,
-                        start_column: region.start_column,
-                        end_column,
-                    },
-                    region.attributes,
-                    config,
-                )?);
+/// Get the byte offset where an impl item's "body" starts (after doc comments/attributes).
+fn get_impl_item_body_start(impl_item: &syn::ImplItem) -> usize {
+    match impl_item {
+        syn::ImplItem::Fn(f) => {
+            if matches!(f.vis, syn::Visibility::Public(_) | syn::Visibility::Restricted(_)) {
+                f.vis.span().byte_range().start
             } else {
-                return Err(ParserError::ParseError {
-                    file: path.display().to_string(),
-                    message: format!(
-                        "glassware-end[id=\"{}\"] at line {} has no matching glassware-begin",
-                        end_id_str, line_num
-                    ),
-                });
+                f.sig.span().byte_range().start
             }
         }
+        syn::ImplItem::Const(c) => {
+            if matches!(c.vis, syn::Visibility::Public(_) | syn::Visibility::Restricted(_)) {
+                c.vis.span().byte_range().start
+            } else {
+                c.const_token.span.byte_range().start
+            }
+        }
+        syn::ImplItem::Type(t) => {
+            if matches!(t.vis, syn::Visibility::Public(_) | syn::Visibility::Restricted(_)) {
+                t.vis.span().byte_range().start
+            } else {
+                t.type_token.span.byte_range().start
+            }
+        }
+        // For other impl items, return 0 to skip (no gap processing)
+        _ => 0,
     }
-
-    Ok(())
 }
 
 /// Collect byte ranges of all string literals in a block.
@@ -466,118 +676,42 @@ fn is_inside_string_literal(offset: usize, spans: &[std::ops::Range<usize>]) -> 
     spans.iter().any(|span| offset >= span.start && offset < span.end)
 }
 
-/// Process items within an impl block.
-fn process_impl_items(
-    source: &str,
-    path: &Path,
-    item_impl: &syn::ItemImpl,
-    annotations: &mut Vec<Annotation>,
-    open_regions: &mut HashMap<IdAttribute, Region>,
-    config: &Config,
-) -> Result<(), ParserError> {
-    let brace_start = find_brace_content_start(source, item_impl.span().byte_range().start);
-    let mut cursor = brace_start;
-
-    for impl_item in &item_impl.items {
-        let item_span = impl_item.span();
-        let item_start = item_span.byte_range().start;
-        let item_end = item_span.byte_range().end;
-
-        if cursor < item_start {
-            let gap = &source[cursor..item_start];
-            let gap_start_line = byte_offset_to_line(source, cursor);
-            process_gap(
-                gap,
-                gap_start_line,
-                cursor,
-                path,
-                item_span,
-                annotations,
-                open_regions,
-                config,
-            )?;
-        }
-
-        cursor = item_end;
+/// Get the byte offset where a trait item's "body" starts (after doc comments/attributes).
+fn get_trait_item_body_start(trait_item: &syn::TraitItem) -> usize {
+    match trait_item {
+        syn::TraitItem::Fn(f) => f.sig.span().byte_range().start,
+        syn::TraitItem::Const(c) => c.const_token.span.byte_range().start,
+        syn::TraitItem::Type(t) => t.type_token.span.byte_range().start,
+        _ => 0,
     }
-
-    Ok(())
 }
 
-/// Process items within a trait block.
-fn process_trait_items(
-    source: &str,
-    path: &Path,
-    item_trait: &syn::ItemTrait,
-    annotations: &mut Vec<Annotation>,
-    open_regions: &mut HashMap<IdAttribute, Region>,
-    config: &Config,
-) -> Result<(), ParserError> {
-    let brace_start = find_brace_content_start(source, item_trait.span().byte_range().start);
-    let mut cursor = brace_start;
-
-    for trait_item in &item_trait.items {
-        let item_span = trait_item.span();
-        let item_start = item_span.byte_range().start;
-        let item_end = item_span.byte_range().end;
-
-        if cursor < item_start {
-            let gap = &source[cursor..item_start];
-            let gap_start_line = byte_offset_to_line(source, cursor);
-            process_gap(
-                gap,
-                gap_start_line,
-                cursor,
-                path,
-                item_span,
-                annotations,
-                open_regions,
-                config,
-            )?;
+/// Get the byte offset where a foreign item's "body" starts (after doc comments/attributes).
+fn get_foreign_item_body_start(foreign_item: &syn::ForeignItem) -> usize {
+    match foreign_item {
+        syn::ForeignItem::Fn(f) => {
+            if matches!(f.vis, syn::Visibility::Public(_) | syn::Visibility::Restricted(_)) {
+                f.vis.span().byte_range().start
+            } else {
+                f.sig.span().byte_range().start
+            }
         }
-
-        cursor = item_end;
-    }
-
-    Ok(())
-}
-
-/// Process items within an extern block.
-fn process_foreign_items(
-    source: &str,
-    path: &Path,
-    item_foreign: &syn::ItemForeignMod,
-    annotations: &mut Vec<Annotation>,
-    open_regions: &mut HashMap<IdAttribute, Region>,
-    config: &Config,
-) -> Result<(), ParserError> {
-    let brace_start = find_brace_content_start(source, item_foreign.span().byte_range().start);
-    let mut cursor = brace_start;
-
-    for foreign_item in &item_foreign.items {
-        let item_span = foreign_item.span();
-        let item_start = item_span.byte_range().start;
-        let item_end = item_span.byte_range().end;
-
-        if cursor < item_start {
-            let gap = &source[cursor..item_start];
-            let gap_start_line = byte_offset_to_line(source, cursor);
-            process_gap(
-                gap,
-                gap_start_line,
-                cursor,
-                path,
-                item_span,
-                annotations,
-                open_regions,
-                config,
-            )?;
+        syn::ForeignItem::Static(s) => {
+            if matches!(s.vis, syn::Visibility::Public(_) | syn::Visibility::Restricted(_)) {
+                s.vis.span().byte_range().start
+            } else {
+                s.static_token.span.byte_range().start
+            }
         }
-
-        cursor = item_end;
+        syn::ForeignItem::Type(t) => {
+            if matches!(t.vis, syn::Visibility::Public(_) | syn::Visibility::Restricted(_)) {
+                t.vis.span().byte_range().start
+            } else {
+                t.type_token.span.byte_range().start
+            }
+        }
+        _ => 0,
     }
-
-    Ok(())
 }
 
 /// Find the byte position just after the opening brace of a block.
@@ -587,160 +721,6 @@ fn find_brace_content_start(source: &str, start: usize) -> usize {
     } else {
         start
     }
-}
-
-/// Process a gap between items, looking for glassware annotations.
-fn process_gap(
-    gap: &str,
-    gap_start_line: usize,
-    gap_byte_offset: usize,
-    path: &Path,
-    following_item_span: Span,
-    annotations: &mut Vec<Annotation>,
-    open_regions: &mut HashMap<IdAttribute, Region>,
-    config: &Config,
-) -> Result<(), ParserError> {
-    for (line_num, line, line_byte_offset) in LinesWithOffsets::new(gap, gap_start_line, gap_byte_offset) {
-        // Check for doc comment annotations (warning)
-        if DOC_COMMENT_PATTERN.is_match(line) {
-            tracing::warn!(
-                "{}:{}: glassware annotation found in doc comment - use // instead of /// or //!",
-                path.display(),
-                line_num
-            );
-            continue;
-        }
-
-        // Check for glassware-begin
-        if let Some(captures) = BEGIN_PATTERN.captures(line) {
-            let (attrs_str, attrs_byte_offset) = extract_attrs_with_offset(&captures, line_byte_offset);
-            let (node_type, id, attributes) =
-                parse_quoted_attributes(path, line_num, attrs_str, attrs_byte_offset)?;
-
-            if open_regions.contains_key(&id.value) {
-                return Err(ParserError::ParseError {
-                    file: path.display().to_string(),
-                    message: format!(
-                        "Duplicate glassware-begin with id '{}' at line {}",
-                        id.value.to_source_string(), line_num
-                    ),
-                });
-            }
-
-            let start_column = line.find("//").unwrap_or(0);
-
-            let id_key = id.value.clone();
-            open_regions.insert(
-                id_key,
-                Region {
-                    id,
-                    node_type,
-                    attributes,
-                    start_line: line_num,
-                    start_column,
-                },
-            );
-        }
-        // Check for glassware-end
-        else if let Some(captures) = END_PATTERN.captures(line) {
-            let end_attrs = captures.get(1).unwrap().as_str();
-            let (end_id_str, end_id) = parse_end_id(path, line_num, end_attrs)?;
-
-            if let Some(region) = open_regions.remove(&end_id) {
-                let end_column =
-                    line.find("//").unwrap_or(0) + line[line.find("//").unwrap_or(0)..].len();
-
-                annotations.push(Annotation::from_parsed(
-                    region.id,
-                    region.node_type,
-                    SourceLocation {
-                        file_path: path.to_path_buf(),
-                        start_line: region.start_line,
-                        end_line: line_num,
-                        start_column: region.start_column,
-                        end_column,
-                    },
-                    region.attributes,
-                    config,
-                )?);
-            } else {
-                return Err(ParserError::ParseError {
-                    file: path.display().to_string(),
-                    message: format!(
-                        "glassware-end[id=\"{}\"] at line {} has no matching glassware-begin",
-                        end_id_str, line_num
-                    ),
-                });
-            }
-        }
-        // Check for single-line annotation
-        else if let Some(captures) = SINGLE_PATTERN.captures(line) {
-            let (attrs_str, attrs_byte_offset) = extract_attrs_with_offset(&captures, line_byte_offset);
-            let (node_type, id, attributes) =
-                parse_quoted_attributes(path, line_num, attrs_str, attrs_byte_offset)?;
-
-            let location = span_to_location(following_item_span, path);
-
-            annotations.push(Annotation::from_parsed(id, node_type, location, attributes, config)?);
-        }
-    }
-
-    Ok(())
-}
-
-/// Process trailing gap after all items (only handles end markers).
-fn process_trailing_gap(
-    gap: &str,
-    gap_start_line: usize,
-    gap_byte_offset: usize,
-    path: &Path,
-    annotations: &mut Vec<Annotation>,
-    open_regions: &mut HashMap<IdAttribute, Region>,
-    config: &Config,
-) -> Result<(), ParserError> {
-    for (line_num, line, _line_byte_offset) in LinesWithOffsets::new(gap, gap_start_line, gap_byte_offset) {
-        // Check for glassware-end
-        if let Some(captures) = END_PATTERN.captures(line) {
-            let end_attrs = captures.get(1).unwrap().as_str();
-            let (end_id_str, end_id) = parse_end_id(path, line_num, end_attrs)?;
-
-            if let Some(region) = open_regions.remove(&end_id) {
-                let end_column =
-                    line.find("//").unwrap_or(0) + line[line.find("//").unwrap_or(0)..].len();
-
-                annotations.push(Annotation::from_parsed(
-                    region.id,
-                    region.node_type,
-                    SourceLocation {
-                        file_path: path.to_path_buf(),
-                        start_line: region.start_line,
-                        end_line: line_num,
-                        start_column: region.start_column,
-                        end_column,
-                    },
-                    region.attributes,
-                    config,
-                )?);
-            } else {
-                return Err(ParserError::ParseError {
-                    file: path.display().to_string(),
-                    message: format!(
-                        "glassware-end[id=\"{}\"] at line {} has no matching glassware-begin",
-                        end_id_str, line_num
-                    ),
-                });
-            }
-        }
-        // Single-line annotation without following item is an error
-        else if SINGLE_PATTERN.is_match(line) {
-            return Err(ParserError::AnnotationWithoutStatement {
-                file: path.display().to_string(),
-                line: line_num,
-            });
-        }
-    }
-
-    Ok(())
 }
 
 /// Convert a syn span to our SourceLocation format.
@@ -755,14 +735,6 @@ fn span_to_location(span: Span, path: &Path) -> SourceLocation {
         start_column: start.column,
         end_column: end.column,
     }
-}
-
-/// Convert a byte offset to a line number (0-indexed).
-fn byte_offset_to_line(source: &str, offset: usize) -> usize {
-    source[..offset.min(source.len())]
-        .chars()
-        .filter(|&c| c == '\n')
-        .count()
 }
 
 /// Parse the ID from a glassware-end tag.

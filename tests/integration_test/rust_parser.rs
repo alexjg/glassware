@@ -63,6 +63,102 @@ fn test_rust_annotation_after_doc_comment() {
 }
 
 #[test]
+fn test_rust_annotation_after_doc_comment_in_impl() {
+    // Test that annotations between doc comments and methods inside impl blocks are recognized.
+    TestProject::new()
+        .with_file(
+            "design/reqs.md",
+            r#"
+            * Must create new instance <glassware type="requirement" id="req-new" />
+        "#,
+        )
+        .with_file(
+            "src/config.rs",
+            r#"
+            struct Config {
+                value: i32,
+            }
+
+            impl Config {
+                /// Creates a new Config with the given value.
+                // glassware[type="implementation", id="impl-new", requirements="req-new"]
+                pub fn new(value: i32) -> Self {
+                    Config { value }
+                }
+            }
+        "#,
+        )
+        .run_glassware()
+        .assert_success()
+        .assert_stdout_contains("No results")
+        .show_annotation("impl-new")
+        .assert_id("impl-new")
+        .assert_type("implementation")
+        .assert_has_requirement("req-new")
+        .assert_lines(6, 10); // From doc comment to method end
+}
+
+#[test]
+fn test_rust_annotation_after_doc_comment_in_trait() {
+    // Test that annotations between doc comments and methods inside trait blocks are recognized.
+    TestProject::new()
+        .with_file(
+            "design/reqs.md",
+            r#"
+            * Must define process method <glassware type="requirement" id="req-process" />
+        "#,
+        )
+        .with_file(
+            "src/processor.rs",
+            r#"
+            trait Processor {
+                /// Processes the input data.
+                // glassware[type="implementation", id="impl-process", requirements="req-process"]
+                fn process(&self, data: &str) -> String;
+            }
+        "#,
+        )
+        .run_glassware()
+        .assert_success()
+        .assert_stdout_contains("No results")
+        .show_annotation("impl-process")
+        .assert_id("impl-process")
+        .assert_type("implementation")
+        .assert_has_requirement("req-process")
+        .assert_lines(2, 4); // From doc comment to method signature
+}
+
+#[test]
+fn test_rust_annotation_after_doc_comment_in_extern() {
+    // Test that annotations between doc comments and items inside extern blocks are recognized.
+    TestProject::new()
+        .with_file(
+            "design/reqs.md",
+            r#"
+            * Must declare external function <glassware type="requirement" id="req-extern" />
+        "#,
+        )
+        .with_file(
+            "src/ffi.rs",
+            r#"
+            extern "C" {
+                /// External function from C library.
+                // glassware[type="implementation", id="impl-extern", requirements="req-extern"]
+                fn external_function(x: i32) -> i32;
+            }
+        "#,
+        )
+        .run_glassware()
+        .assert_success()
+        .assert_stdout_contains("No results")
+        .show_annotation("impl-extern")
+        .assert_id("impl-extern")
+        .assert_type("implementation")
+        .assert_has_requirement("req-extern")
+        .assert_lines(2, 4); // From doc comment to function declaration
+}
+
+#[test]
 fn test_rust_annotation_on_struct() {
     TestProject::new()
         .with_file(
@@ -463,4 +559,33 @@ fn test_with_embedded_annotations() {
         .query_text("impls")
         .assert_success()
         .assert_stdout_contains("No results");
+}
+
+#[test]
+fn test_rust_annotation_in_nested_function() {
+    TestProject::new()
+        .with_file(
+            "design/reqs.md",
+            r#"
+            * Must have helper <glassware type="requirement" id="req-helper" />
+        "#,
+        )
+        .with_file(
+            "src/outer.rs",
+            r#"
+            fn outer() {
+                /// Helper function inside outer.
+                // glassware[type="implementation", id="impl-helper", requirements="req-helper"]
+                fn helper() -> i32 {
+                    42
+                }
+                helper();
+            }
+        "#,
+        )
+        .run_glassware()
+        .assert_success()
+        .assert_stdout_contains("No results")
+        .show_annotation("impl-helper")
+        .assert_id("impl-helper");
 }
