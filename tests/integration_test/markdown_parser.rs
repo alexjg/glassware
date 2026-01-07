@@ -22,6 +22,30 @@ fn test_markdown_annotation_in_heading() {
 }
 
 #[test]
+fn test_markdown_annotation_in_section() {
+    TestProject::new()
+        .with_file(
+            "design/reqs.md",
+            r#"
+            # Requirements
+
+            ## User Management
+            <glassware type="requirement" id="req-section" />
+
+            The system must support user accounts.
+        "#,
+        )
+        .run_glassware()
+        .assert_stdout_contains("1 result")
+        .assert_stdout_contains("req-section")
+        .show_annotation("req-section")
+        .assert_id("req-section")
+        .assert_type("requirement")
+        .assert_file_contains("design/reqs.md")
+        .assert_lines(3, 6); // Section heading line only
+}
+
+#[test]
 fn test_markdown_annotation_in_paragraph() {
     TestProject::new()
         .with_file(

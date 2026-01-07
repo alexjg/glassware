@@ -32,6 +32,219 @@ pub fn parse_markdown_file(path: &Path, config: &Config) -> Result<Vec<Annotatio
     Ok(annotations)
 }
 
+/// Extract annotations from the root node's children, handling section-level annotations.
+///
+/// When a glassware tag appears alone in a paragraph immediately following a heading,
+/// it annotates the entire section (from the heading to the next same-or-higher-level heading).
+fn extract_annotations_from_root(
+    children: &[Node],
+    path: &Path,
+    content: &str,
+    annotations: &mut Vec<Annotation>,
+    config: &Config,
+) -> Result<(), ParserError> {
+    let tag_pattern = Regex::new(r#"<glassware\s+[^>]+/>"#).expect("Invalid regex pattern");
+
+    let mut i = 0;
+    while i < children.len() {
+        let child = &children[i];
+
+        // Check if this is a paragraph containing only a glassware tag that follows a heading
+        if let Some(section_annotation) =
+            try_extract_section_annotation(children, i, path, content, config, &tag_pattern)?
+        {
+            annotations.push(section_annotation);
+            i += 1;
+            continue;
+        }
+
+        // Otherwise, process normally
+        extract_annotations_from_node(child, path, content, annotations, config)?;
+        i += 1;
+    }
+
+    Ok(())
+}
+
+/// Try to extract a section-level annotation from a node that follows a heading.
+///
+/// Returns Some(annotation) if the node at `index` is a glassware tag (either as a
+/// standalone HTML node or in a paragraph) that follows a heading.
+/// The annotation will span the entire section.
+fn try_extract_section_annotation(
+    children: &[Node],
+    index: usize,
+    path: &Path,
+    _content: &str,
+    config: &Config,
+    tag_pattern: &Regex,
+) -> Result<Option<Annotation>, ParserError> {
+    // Must have a previous sibling that is a heading
+    if index == 0 {
+        return Ok(None);
+    }
+
+    let current = &children[index];
+    let previous = &children[index - 1];
+
+    // Previous sibling must be a heading
+    let heading = match previous {
+        Node::Heading(h) => h,
+        _ => return Ok(None),
+    };
+
+    // Current node can be either:
+    // 1. A standalone Html node containing the glassware tag
+    // 2. A Paragraph containing only a glassware tag
+    let (tag, tag_line, tag_byte_offset) = match current {
+        Node::Html(html) => {
+            let trimmed = html.value.trim();
+            if tag_pattern.is_match(trimmed) && tag_pattern.find(trimmed).map(|m| m.as_str()) == Some(trimmed) {
+                let pos = html.position.as_ref().unwrap();
+                (trimmed.to_string(), pos.start.line, pos.start.offset)
+            } else {
+                return Ok(None);
+            }
+        }
+        Node::Paragraph(para) => {
+            match extract_standalone_glassware_tag(para, tag_pattern)? {
+                Some(info) => info,
+                None => return Ok(None),
+            }
+        }
+        _ => return Ok(None),
+    };
+
+    // Parse the glassware tag
+    let (node_type, id, attributes) = parse_glassware_tag(path, tag_line, &tag, tag_byte_offset)?;
+
+    // Calculate section bounds: from heading start to section end
+    let heading_pos = heading.position.as_ref().unwrap();
+    let start_line = heading_pos.start.line;
+    let start_column = heading_pos.start.column - 1;
+
+    // Find the end of the section: next heading of same or higher level, or end of children
+    let heading_level = heading.depth;
+    let section_end = find_section_end(children, index + 1, heading_level);
+
+    let (end_line, end_column) = match section_end {
+        Some(end_node) => {
+            let pos = get_node_position(end_node).unwrap();
+            // End at the line before the next heading
+            (pos.start.line - 1, 0)
+        }
+        None => {
+            // End at the last child
+            if let Some(last) = children.last() {
+                let pos = get_node_position(last).unwrap();
+                (pos.end.line, pos.end.column - 1)
+            } else {
+                (start_line, start_column)
+            }
+        }
+    };
+
+    Ok(Some(Annotation::from_parsed(
+        id,
+        node_type,
+        SourceLocation {
+            file_path: path.to_path_buf(),
+            start_line,
+            end_line,
+            start_column,
+            end_column,
+        },
+        attributes,
+        config,
+    )?))
+}
+
+/// Extract a glassware tag from a paragraph if it's the only content.
+/// Returns (tag_string, line_number, byte_offset) if found.
+fn extract_standalone_glassware_tag(
+    para: &markdown::mdast::Paragraph,
+    tag_pattern: &Regex,
+) -> Result<Option<(String, usize, usize)>, ParserError> {
+    // Check if paragraph has exactly one child that is HTML or Text containing only a glassware tag
+    if para.children.len() != 1 {
+        return Ok(None);
+    }
+
+    let child = &para.children[0];
+
+    match child {
+        Node::Html(html) => {
+            let trimmed = html.value.trim();
+            if tag_pattern.is_match(trimmed) && tag_pattern.find(trimmed).unwrap().as_str() == trimmed {
+                let pos = html.position.as_ref().unwrap();
+                return Ok(Some((trimmed.to_string(), pos.start.line, pos.start.offset)));
+            }
+        }
+        Node::Text(text) => {
+            let trimmed = text.value.trim();
+            if tag_pattern.is_match(trimmed) && tag_pattern.find(trimmed).unwrap().as_str() == trimmed {
+                let pos = text.position.as_ref().unwrap();
+                return Ok(Some((trimmed.to_string(), pos.start.line, pos.start.offset)));
+            }
+        }
+        _ => {}
+    }
+
+    Ok(None)
+}
+
+/// Find the next heading of the same or higher level, starting from `start_index`.
+fn find_section_end(children: &[Node], start_index: usize, heading_level: u8) -> Option<&Node> {
+    for child in children.iter().skip(start_index) {
+        if let Node::Heading(h) = child {
+            if h.depth <= heading_level {
+                return Some(child);
+            }
+        }
+    }
+    None
+}
+
+/// Get the position of a node.
+fn get_node_position(node: &Node) -> Option<&Position> {
+    match node {
+        Node::Root(n) => n.position.as_ref(),
+        Node::Heading(n) => n.position.as_ref(),
+        Node::Paragraph(n) => n.position.as_ref(),
+        Node::Text(n) => n.position.as_ref(),
+        Node::Html(n) => n.position.as_ref(),
+        Node::Code(n) => n.position.as_ref(),
+        Node::List(n) => n.position.as_ref(),
+        Node::ListItem(n) => n.position.as_ref(),
+        Node::Blockquote(n) => n.position.as_ref(),
+        Node::Table(n) => n.position.as_ref(),
+        Node::TableRow(n) => n.position.as_ref(),
+        Node::TableCell(n) => n.position.as_ref(),
+        Node::ThematicBreak(n) => n.position.as_ref(),
+        Node::Break(n) => n.position.as_ref(),
+        Node::InlineCode(n) => n.position.as_ref(),
+        Node::Emphasis(n) => n.position.as_ref(),
+        Node::Strong(n) => n.position.as_ref(),
+        Node::Delete(n) => n.position.as_ref(),
+        Node::Link(n) => n.position.as_ref(),
+        Node::Image(n) => n.position.as_ref(),
+        Node::FootnoteDefinition(n) => n.position.as_ref(),
+        Node::FootnoteReference(n) => n.position.as_ref(),
+        Node::Definition(n) => n.position.as_ref(),
+        Node::ImageReference(n) => n.position.as_ref(),
+        Node::LinkReference(n) => n.position.as_ref(),
+        Node::Yaml(n) => n.position.as_ref(),
+        Node::Toml(n) => n.position.as_ref(),
+        Node::Math(n) => n.position.as_ref(),
+        Node::InlineMath(n) => n.position.as_ref(),
+        Node::MdxJsxFlowElement(n) => n.position.as_ref(),
+        Node::MdxJsxTextElement(n) => n.position.as_ref(),
+        Node::MdxFlowExpression(n) => n.position.as_ref(),
+        Node::MdxTextExpression(n) => n.position.as_ref(),
+        Node::MdxjsEsm(n) => n.position.as_ref(),
+    }
+}
+
 /// Recursively extract annotations from a markdown AST node.
 fn extract_annotations_from_node(
     node: &Node,
@@ -43,9 +256,7 @@ fn extract_annotations_from_node(
     // Check if this node or its children contain glassware tags
     match node {
         Node::Root(root) => {
-            for child in &root.children {
-                extract_annotations_from_node(child, path, content, annotations, config)?;
-            }
+            extract_annotations_from_root(&root.children, path, content, annotations, config)?;
         }
 
         // Block-level elements that can contain annotations
