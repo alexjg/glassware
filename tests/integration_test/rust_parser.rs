@@ -29,6 +29,40 @@ fn test_rust_annotation_on_function() {
 }
 
 #[test]
+fn test_rust_annotation_after_doc_comment() {
+    // Test that annotations between doc comments and items are recognized.
+    // This is a common pattern where users place the glassware annotation
+    // after the doc comment but before the function signature.
+    TestProject::new()
+        .with_file(
+            "design/reqs.md",
+            r#"
+            * Must process input <glassware type="requirement" id="req-process" />
+        "#,
+        )
+        .with_file(
+            "src/processor.rs",
+            r#"
+            /// Processes the input data and returns the result.
+            /// This is a very important function.
+            // glassware[type="implementation", id="impl-process", requirements="req-process"]
+            pub fn process_input(data: &str) -> String {
+                data.to_uppercase()
+            }
+        "#,
+        )
+        .run_glassware()
+        .assert_success()
+        .assert_stdout_contains("No results")
+        .show_annotation("impl-process")
+        .assert_id("impl-process")
+        .assert_type("implementation")
+        .assert_has_requirement("req-process")
+        .assert_file_contains("src/processor.rs")
+        .assert_lines(1, 6); // Should span from doc comment (line 1) to function end (line 6)
+}
+
+#[test]
 fn test_rust_annotation_on_struct() {
     TestProject::new()
         .with_file(

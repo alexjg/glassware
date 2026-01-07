@@ -155,6 +155,10 @@ fn process_items(
             )?;
         }
 
+        // Check for annotations between doc comments and the item definition
+        // (e.g., /// doc comment \n // glassware[...] \n pub fn foo())
+        process_doc_comment_gap(source, path, item, annotations, open_regions, config)?;
+
         // Recursively process nested items
         process_nested_items(source, path, item, annotations, open_regions, config)?;
 
@@ -172,6 +176,131 @@ fn process_items(
     }
 
     Ok(())
+}
+
+/// Process the gap between doc comments/attributes and the item definition.
+/// This handles annotations placed after doc comments but before the item:
+/// ```rust
+/// /// Doc comment
+/// // glassware[type="implementation", id="foo"]
+/// pub fn foo() {}
+/// ```
+fn process_doc_comment_gap(
+    source: &str,
+    path: &Path,
+    item: &syn::Item,
+    annotations: &mut Vec<Annotation>,
+    open_regions: &mut HashMap<IdAttribute, Region>,
+    config: &Config,
+) -> Result<(), ParserError> {
+    let item_span = item.span();
+    let item_start = item_span.byte_range().start;
+
+    // Get the start of the item's "body" (after doc comments/attributes)
+    let body_start = get_item_body_start(item);
+
+    // If body starts at the same place as the item, there's no doc comment gap
+    if body_start <= item_start {
+        return Ok(());
+    }
+
+    // Scan the gap between item start and body start
+    let gap = &source[item_start..body_start];
+    let gap_start_line = byte_offset_to_line(source, item_start);
+
+    // We only look for single-line annotations here (not begin/end regions)
+    for (line_num, line, line_byte_offset) in LinesWithOffsets::new(gap, gap_start_line, item_start) {
+        // Skip doc comments themselves
+        if line.trim_start().starts_with("///") || line.trim_start().starts_with("//!") {
+            continue;
+        }
+
+        // Check for single-line annotation
+        if let Some(captures) = SINGLE_PATTERN.captures(line) {
+            let (attrs_str, attrs_byte_offset) = extract_attrs_with_offset(&captures, line_byte_offset);
+            let (node_type, id, attributes) =
+                parse_quoted_attributes(path, line_num, attrs_str, attrs_byte_offset)?;
+
+            let location = span_to_location(item_span, path);
+
+            annotations.push(Annotation::from_parsed(id, node_type, location, attributes, config)?);
+        }
+    }
+
+    Ok(())
+}
+
+/// Get the byte offset where an item's "body" starts (after doc comments/attributes).
+fn get_item_body_start(item: &syn::Item) -> usize {
+    match item {
+        syn::Item::Fn(f) => {
+            // Use visibility span if present, otherwise signature span
+            if matches!(f.vis, syn::Visibility::Public(_) | syn::Visibility::Restricted(_)) {
+                f.vis.span().byte_range().start
+            } else {
+                f.sig.span().byte_range().start
+            }
+        }
+        syn::Item::Struct(s) => {
+            if matches!(s.vis, syn::Visibility::Public(_) | syn::Visibility::Restricted(_)) {
+                s.vis.span().byte_range().start
+            } else {
+                s.struct_token.span.byte_range().start
+            }
+        }
+        syn::Item::Enum(e) => {
+            if matches!(e.vis, syn::Visibility::Public(_) | syn::Visibility::Restricted(_)) {
+                e.vis.span().byte_range().start
+            } else {
+                e.enum_token.span.byte_range().start
+            }
+        }
+        syn::Item::Impl(i) => i.impl_token.span.byte_range().start,
+        syn::Item::Trait(t) => {
+            if matches!(t.vis, syn::Visibility::Public(_) | syn::Visibility::Restricted(_)) {
+                t.vis.span().byte_range().start
+            } else {
+                t.trait_token.span.byte_range().start
+            }
+        }
+        syn::Item::Mod(m) => {
+            if matches!(m.vis, syn::Visibility::Public(_) | syn::Visibility::Restricted(_)) {
+                m.vis.span().byte_range().start
+            } else {
+                m.mod_token.span.byte_range().start
+            }
+        }
+        syn::Item::Const(c) => {
+            if matches!(c.vis, syn::Visibility::Public(_) | syn::Visibility::Restricted(_)) {
+                c.vis.span().byte_range().start
+            } else {
+                c.const_token.span.byte_range().start
+            }
+        }
+        syn::Item::Static(s) => {
+            if matches!(s.vis, syn::Visibility::Public(_) | syn::Visibility::Restricted(_)) {
+                s.vis.span().byte_range().start
+            } else {
+                s.static_token.span.byte_range().start
+            }
+        }
+        syn::Item::Type(t) => {
+            if matches!(t.vis, syn::Visibility::Public(_) | syn::Visibility::Restricted(_)) {
+                t.vis.span().byte_range().start
+            } else {
+                t.type_token.span.byte_range().start
+            }
+        }
+        syn::Item::Use(u) => {
+            if matches!(u.vis, syn::Visibility::Public(_) | syn::Visibility::Restricted(_)) {
+                u.vis.span().byte_range().start
+            } else {
+                u.use_token.span.byte_range().start
+            }
+        }
+        // For other items, return 0 to skip (no gap processing)
+        _ => 0,
+    }
 }
 
 /// Process nested items within container items (impl, trait, mod, extern).
@@ -633,3 +762,4 @@ fn parse_quoted_attributes(
 
     Ok((node_type, id, attributes))
 }
+
