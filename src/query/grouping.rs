@@ -164,13 +164,13 @@ mod tests {
         attributes: HashMap<AttributeName, AttributeValue>,
     ) -> Annotation {
         Annotation {
-            id: SpannedValue::new(
+            id_spans: vec![SpannedValue::new(
                 IdAttribute::Resolved {
                     description: None,
                     id: AnnotationId::from_str(id).unwrap(),
                 },
                 SourceSpan::new(0, id.len()),
-            ),
+            )],
             node_type: NodeType::from_str(node_type).unwrap(),
             location: SourceLocation {
                 file_path: std::path::PathBuf::from("test.rs"),

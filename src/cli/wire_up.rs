@@ -269,19 +269,22 @@ pub fn compute_wire_up(graph: &Graph) -> WireUpResult {
             // Create updates for each annotation with this WIP reference
             // (there could be duplicates, but we generate the same ID for all)
             for annotation in annotations {
-                let old_value = annotation.id.value.to_source_string();
-                let new_id_attr = annotation.id.value.resolve(new_id.clone());
-                let new_value = new_id_attr.to_source_string();
+                // Create an update for each ID span (e.g., begin and end markers)
+                for id_span in &annotation.id_spans {
+                    let old_value = id_span.value.to_source_string();
+                    let new_id_attr = id_span.value.resolve(new_id.clone());
+                    let new_value = new_id_attr.to_source_string();
 
-                updates.push(PendingUpdate {
-                    file_path: annotation.location.file_path.clone(),
-                    span: annotation.id.span.clone(),
-                    old_value,
-                    new_value,
-                    update_type: UpdateType::AnnotationId,
-                    line: annotation.location.start_line,
-                    column: annotation.location.start_column,
-                });
+                    updates.push(PendingUpdate {
+                        file_path: annotation.location.file_path.clone(),
+                        span: id_span.span.clone(),
+                        old_value,
+                        new_value,
+                        update_type: UpdateType::AnnotationId,
+                        line: annotation.location.start_line,
+                        column: annotation.location.start_column,
+                    });
+                }
             }
         }
     }
@@ -553,10 +556,13 @@ fn build_wire_up_output(
     // Calculate summary
     let files_modified: std::collections::HashSet<_> =
         updates.iter().map(|u| &u.file_path).collect();
-    let annotations_wired = updates
+    // Count unique annotations by (file, line) since an annotation may have multiple ID spans
+    let annotations_wired: std::collections::HashSet<_> = updates
         .iter()
         .filter(|u| u.update_type == UpdateType::AnnotationId)
-        .count();
+        .map(|u| (&u.file_path, u.line))
+        .collect();
+    let annotations_wired = annotations_wired.len();
     let references_resolved = updates
         .iter()
         .filter(|u| u.update_type == UpdateType::Reference)
@@ -800,7 +806,7 @@ mod tests {
     ) -> Annotation {
         Annotation {
             node_type: NodeType::from_str(node_type).unwrap(),
-            id: SpannedValue::new(id_attr, id_span),
+            id_spans: vec![SpannedValue::new(id_attr, id_span)],
             location: SourceLocation {
                 file_path: PathBuf::from("test.md"),
                 start_line: 1,

@@ -82,7 +82,9 @@ pub fn run_diff_command(
     let from_commit = from.unwrap_or("HEAD");
 
     let from_label = from_commit.to_string();
-    let to_label = to.map(|s| s.to_string()).unwrap_or_else(|| "working tree".to_string());
+    let to_label = to
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| "working tree".to_string());
 
     // Build "from" graph (always from a commit)
     let from_temp = git::extract_commit_to_temp(from_commit, root)?;
@@ -227,10 +229,12 @@ fn map_hunks_to_nodes<'a>(
     let node_changes: Vec<NodeChange<'a>> = matched
         .iter()
         .filter_map(|ann| {
-            annotation_hunks.get(&ann.node_reference()).map(|hunks| NodeChange {
-                annotation: ann,
-                hunks: hunks.clone(),
-            })
+            annotation_hunks
+                .get(&ann.node_reference())
+                .map(|hunks| NodeChange {
+                    annotation: ann,
+                    hunks: hunks.clone(),
+                })
         })
         .collect();
 
@@ -297,13 +301,19 @@ fn group_changes<'a>(
                 GroupMode::Unique => {
                     if !assigned.contains(&change.annotation.node_reference()) {
                         let key_ref = group_keys[0].node_reference();
-                        groups.entry(key_ref.clone()).or_default().push(change.clone());
+                        groups
+                            .entry(key_ref.clone())
+                            .or_default()
+                            .push(change.clone());
                         assigned.insert(change.annotation.node_reference());
                     }
                 }
                 GroupMode::Duplicate => {
                     for key in &group_keys {
-                        groups.entry(key.node_reference()).or_default().push(change.clone());
+                        groups
+                            .entry(key.node_reference())
+                            .or_default()
+                            .push(change.clone());
                     }
                 }
             }
@@ -367,14 +377,14 @@ fn print_text_output(mapping: &DiffMapping) {
     for group in &mapping.groups {
         // Print group header
         if let Some(key) = group.key {
-            println!("## {} ({})", key.id, key.node_type);
+            println!("## {} ({})", key.id(), key.node_type);
         }
 
         // Print changes in this group
         for change in &group.changes {
             println!(
                 "\n  {} at {}",
-                change.annotation.id,
+                change.annotation.id(),
                 change.annotation.location.display()
             );
             for hunk in &change.hunks {
@@ -488,7 +498,7 @@ fn to_json_output(mapping: &DiffMapping) -> DiffJsonOutput {
             .iter()
             .map(|g| GroupJson {
                 key: g.key.map(|k| NodeJson {
-                    id: k.id.to_string(),
+                    id: k.id().to_string(),
                     node_type: k.node_type.to_string(),
                     file: k.location.file_path.display().to_string(),
                     line: k.location.start_line,
@@ -528,7 +538,7 @@ fn to_json_output(mapping: &DiffMapping) -> DiffJsonOutput {
 
 fn node_change_to_json(change: &NodeChange) -> ChangeJson {
     ChangeJson {
-        id: change.annotation.id.to_string(),
+        id: change.annotation.id().to_string(),
         node_type: change.annotation.node_type.to_string(),
         file: change.annotation.location.file_path.display().to_string(),
         line: change.annotation.location.start_line,

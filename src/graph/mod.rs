@@ -334,13 +334,13 @@ mod tests {
         attributes: HashMap<AttributeName, AttributeValue>,
     ) -> Annotation {
         Annotation {
-            id: SpannedValue::new(
+            id_spans: vec![SpannedValue::new(
                 IdAttribute::Resolved {
                     description: None,
                     id: AnnotationId::from_str(id).unwrap(),
                 },
                 SourceSpan::new(0, id.len()),
-            ),
+            )],
             node_type: NodeType::from_str(node_type).unwrap(),
             location: SourceLocation {
                 file_path: PathBuf::from("test.ts"),
@@ -605,12 +605,12 @@ mod tests {
         attributes: HashMap<AttributeName, AttributeValue>,
     ) -> Annotation {
         Annotation {
-            id: SpannedValue::new(
+            id_spans: vec![SpannedValue::new(
                 IdAttribute::Wip {
                     description: description.map(|s| s.to_string()),
                 },
                 SourceSpan::new(0, 10),
-            ),
+            )],
             node_type: NodeType::from_str(node_type).unwrap(),
             location: SourceLocation {
                 file_path: PathBuf::from("test.ts"),
@@ -696,13 +696,13 @@ mod tests {
 
         // Create a resolved annotation with description "login"
         let mut req = make_annotation("a1b2c3d4", "requirement", HashMap::new());
-        req.id = SpannedValue::new(
+        req.id_spans = vec![SpannedValue::new(
             IdAttribute::Resolved {
                 description: Some("login".to_string()),
                 id: AnnotationId::from_str("a1b2c3d4").unwrap(),
             },
             SourceSpan::new(0, 10),
-        );
+        )];
 
         let graph = Graph::build(vec![req], &config).unwrap();
 
@@ -719,13 +719,13 @@ mod tests {
 
         // Create a resolved annotation with description "login"
         let mut req = make_annotation("a1b2c3d4", "requirement", HashMap::new());
-        req.id = SpannedValue::new(
+        req.id_spans = vec![SpannedValue::new(
             IdAttribute::Resolved {
                 description: Some("login".to_string()),
                 id: AnnotationId::from_str("a1b2c3d4").unwrap(),
             },
             SourceSpan::new(0, 10),
-        );
+        )];
 
         let graph = Graph::build(vec![req], &config).unwrap();
 
@@ -744,13 +744,13 @@ mod tests {
 
         // Create annotation with lowercase description
         let mut req = make_annotation("a1b2c3d4", "requirement", HashMap::new());
-        req.id = SpannedValue::new(
+        req.id_spans = vec![SpannedValue::new(
             IdAttribute::Resolved {
                 description: Some("user-login".to_string()),
                 id: AnnotationId::from_str("a1b2c3d4").unwrap(),
             },
             SourceSpan::new(0, 10),
-        );
+        )];
 
         let graph = Graph::build(vec![req], &config).unwrap();
 
@@ -783,13 +783,13 @@ mod tests {
         let wip = make_wip_annotation(Some("login"), "requirement", HashMap::new());
 
         let mut resolved = make_annotation("a1b2c3d4", "requirement", HashMap::new());
-        resolved.id = SpannedValue::new(
+        resolved.id_spans = vec![SpannedValue::new(
             IdAttribute::Resolved {
                 description: Some("login".to_string()),
                 id: AnnotationId::from_str("a1b2c3d4").unwrap(),
             },
             SourceSpan::new(0, 10),
-        );
+        )];
 
         let graph = Graph::build(vec![wip, resolved], &config).unwrap();
 

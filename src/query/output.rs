@@ -51,11 +51,7 @@ struct GroupedQueryJsonOutput {
 }
 
 /// Resolve annotations from query results, reading text from source files.
-fn resolve_nodes<'a>(
-    result: &QueryResult,
-    graph: &'a Graph,
-    root: &Path,
-) -> Vec<ResolvedNode<'a>> {
+fn resolve_nodes<'a>(result: &QueryResult, graph: &'a Graph, root: &Path) -> Vec<ResolvedNode<'a>> {
     result
         .matched_refs
         .iter()
@@ -98,7 +94,7 @@ fn format_as_text(query_name: &str, nodes: &[ResolvedNode]) -> String {
 
     for node in nodes {
         let ann = node.annotation;
-        id_width = id_width.max(ann.id.to_string().len());
+        id_width = id_width.max(ann.id().to_string().len());
         type_width = type_width.max(ann.node_type.to_string().len());
         location_width = location_width.max(format_location(ann).len());
         if let Some(ref text) = node.text {
@@ -146,7 +142,7 @@ fn format_as_text(query_name: &str, nodes: &[ResolvedNode]) -> String {
     // Rows
     for node in nodes {
         let ann = node.annotation;
-        let id = truncate(&ann.id.to_string(), id_width);
+        let id = truncate(&ann.id().to_string(), id_width);
         let node_type = truncate(&ann.node_type.to_string(), type_width);
         let location = truncate(&format_location(ann), location_width);
         // Use first line of text, truncated
@@ -182,7 +178,7 @@ fn format_as_json(query_name: &str, nodes: &[ResolvedNode]) -> String {
         .map(|node| {
             let ann = node.annotation;
             NodeJson {
-                id: ann.id.to_string(),
+                id: ann.id().to_string(),
                 node_type: ann.node_type.to_string(),
                 file: ann.location.file_path.display().to_string(),
                 line: ann.location.start_line,
@@ -198,9 +194,8 @@ fn format_as_json(query_name: &str, nodes: &[ResolvedNode]) -> String {
         nodes: json_nodes,
     };
 
-    serde_json::to_string_pretty(&output).unwrap_or_else(|e| {
-        format!("{{\"error\": \"Failed to serialize JSON: {}\"}}", e)
-    })
+    serde_json::to_string_pretty(&output)
+        .unwrap_or_else(|e| format!("{{\"error\": \"Failed to serialize JSON: {}\"}}", e))
 }
 
 /// Format annotation location as "file:line".
@@ -216,7 +211,7 @@ fn format_location(ann: &Annotation) -> String {
 fn resolved_node_to_json(node: &ResolvedNode) -> NodeJson {
     let ann = node.annotation;
     NodeJson {
-        id: ann.id.to_string(),
+        id: ann.id().to_string(),
         node_type: ann.node_type.to_string(),
         file: ann.location.file_path.display().to_string(),
         line: ann.location.start_line,
@@ -276,7 +271,7 @@ fn format_grouped_as_text(result: &GroupedResult, group_by: &str) -> String {
                     .unwrap_or_default();
                 output.push_str(&format!(
                     "## {} ({}){}\n",
-                    key.annotation.id,
+                    key.annotation.id(),
                     key.annotation.node_type,
                     key_text
                 ));
@@ -317,7 +312,7 @@ fn format_members_table(members: &[ResolvedNode]) -> String {
 
     for node in members {
         let ann = node.annotation;
-        id_width = id_width.max(ann.id.to_string().len());
+        id_width = id_width.max(ann.id().to_string().len());
         type_width = type_width.max(ann.node_type.to_string().len());
         location_width = location_width.max(format_location(ann).len());
         if let Some(ref text) = node.text {
@@ -363,7 +358,7 @@ fn format_members_table(members: &[ResolvedNode]) -> String {
     // Rows
     for node in members {
         let ann = node.annotation;
-        let id = truncate(&ann.id.to_string(), id_width);
+        let id = truncate(&ann.id().to_string(), id_width);
         let node_type = truncate(&ann.node_type.to_string(), type_width);
         let location = truncate(&format_location(ann), location_width);
         let text_display = node
@@ -410,9 +405,8 @@ fn format_grouped_as_json(result: &GroupedResult, group_by: &str) -> String {
         groups,
     };
 
-    serde_json::to_string_pretty(&output).unwrap_or_else(|e| {
-        format!("{{\"error\": \"Failed to serialize JSON: {}\"}}", e)
-    })
+    serde_json::to_string_pretty(&output)
+        .unwrap_or_else(|e| format!("{{\"error\": \"Failed to serialize JSON: {}\"}}", e))
 }
 
 /// Truncate a string to the specified width, adding "..." if truncated.
@@ -429,16 +423,19 @@ fn truncate(s: &str, max_width: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::annotation::{AnnotationId, IdAttribute, NodeReference, NodeType, SourceLocation, SourceSpan, SpannedValue};
+    use crate::annotation::{
+        AnnotationId, IdAttribute, NodeReference, NodeType, SourceLocation, SourceSpan,
+        SpannedValue,
+    };
     use std::path::PathBuf;
     use std::str::FromStr;
 
     fn make_annotation(id: &str, node_type: &str) -> Annotation {
         Annotation::from_parsed(
-            SpannedValue::new(
+            vec![SpannedValue::new(
                 IdAttribute::from_str(id).unwrap(),
                 SourceSpan::new(0, 0),
-            ),
+            )],
             NodeType::from_str(node_type).unwrap(),
             SourceLocation {
                 // Use a path that definitely won't exist
@@ -450,7 +447,8 @@ mod tests {
             },
             HashMap::new(),
             &crate::config::Config::default_config(),
-        ).unwrap()
+        )
+        .unwrap()
     }
 
     fn make_node_ref(id: &str, node_type: &str) -> NodeReference {

@@ -157,8 +157,8 @@ mod tests {
     #[test]
     fn test_integration_unmet_requirements_query() {
         use crate::annotation::{
-            AnnotationId, AttributeName, AttributeValue, IdAttribute, NodeReference, SourceLocation,
-            SourceSpan, SpannedValue,
+            AnnotationId, AttributeName, AttributeValue, IdAttribute, NodeReference,
+            SourceLocation, SourceSpan, SpannedValue,
         };
         use crate::config::Config;
         use std::collections::HashMap;
@@ -170,13 +170,13 @@ mod tests {
             attributes: HashMap<AttributeName, AttributeValue>,
         ) -> Annotation {
             Annotation {
-                id: SpannedValue::new(
+                id_spans: vec![SpannedValue::new(
                     IdAttribute::Resolved {
                         description: None,
                         id: AnnotationId::from_str(id).unwrap(),
                     },
                     SourceSpan::new(0, id.len()),
-                ),
+                )],
                 node_type: NodeType::from_str(node_type).unwrap(),
                 location: SourceLocation {
                     file_path: PathBuf::from("test.rs"),
@@ -229,14 +229,14 @@ mod tests {
 
         // Only req-1 should be unmet (req-2 has impl-1)
         assert_eq!(unmet.len(), 1);
-        assert_eq!(unmet[0].id.to_string(), "req-1");
+        assert_eq!(unmet[0].id().to_string(), "req-1");
     }
 
     #[test]
     fn test_integration_parse_and_evaluate() {
         use crate::annotation::{
-            AnnotationId, AttributeName, AttributeValue, IdAttribute, NodeReference, SourceLocation,
-            SourceSpan, SpannedValue,
+            AnnotationId, AttributeName, AttributeValue, IdAttribute, NodeReference,
+            SourceLocation, SourceSpan, SpannedValue,
         };
         use crate::config::Config;
         use std::collections::HashMap;
@@ -248,13 +248,13 @@ mod tests {
             attributes: HashMap<AttributeName, AttributeValue>,
         ) -> Annotation {
             Annotation {
-                id: SpannedValue::new(
+                id_spans: vec![SpannedValue::new(
                     IdAttribute::Resolved {
                         description: None,
                         id: AnnotationId::from_str(id).unwrap(),
                     },
                     SourceSpan::new(0, id.len()),
-                ),
+                )],
                 node_type: NodeType::from_str(node_type).unwrap(),
                 location: SourceLocation {
                     file_path: PathBuf::from("test.rs"),
@@ -312,6 +312,6 @@ mod tests {
 
         // Only req-1 should match (has 2 implementations)
         assert_eq!(results.len(), 1);
-        assert_eq!(results[0].id.to_string(), "req-1");
+        assert_eq!(results[0].id().to_string(), "req-1");
     }
 }

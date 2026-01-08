@@ -109,17 +109,27 @@ fn extract_annotations_from_comments(
         }
         // Check for glassware-end
         else if let Some(captures) = end_pattern.captures(line) {
-            let end_attrs = captures.get(1).unwrap().as_str().trim();
+            let end_attrs_match = captures.get(1).unwrap();
+            let end_attrs = end_attrs_match.as_str().trim();
+            let attrs_byte_offset = line_start_offset + end_attrs_match.start();
 
             // Parse id="value" format
-            let end_id_str = end_attrs
+            let rest = end_attrs
                 .strip_prefix("id=")
                 .ok_or_else(|| ParserError::ParseError {
                     file: path.display().to_string(),
                     message: format!("glassware-end at line {} missing id attribute", line_num + 1),
                 })?
-                .trim()
-                .trim_matches('"');
+                .trim();
+            let end_id_str = rest.trim_matches('"');
+
+            // Calculate the span of the id value
+            let trim_offset = end_attrs_match.as_str().find(end_attrs).unwrap_or(0);
+            let eq_pos = end_attrs.find('=').unwrap_or(0);
+            let quote_pos = end_attrs[eq_pos..].find('"').map(|p| eq_pos + p + 1).unwrap_or(eq_pos + 1);
+            let id_value_offset = trim_offset + quote_pos;
+            let abs_start = attrs_byte_offset + id_value_offset;
+            let abs_end = abs_start + end_id_str.len();
 
             // Parse the end id as IdAttribute to use as lookup key
             let end_id = IdAttribute::parse(end_id_str).map_err(|e| ParserError::InvalidId {
@@ -127,14 +137,16 @@ fn extract_annotations_from_comments(
                 line: line_num + 1,
                 details: e.to_string(),
             })?;
+            let end_id_spanned = SpannedValue::new(end_id.clone(), SourceSpan::new(abs_start, abs_end));
 
             // Find the matching begin region by ID
             if let Some(region) = open_regions.remove(&end_id) {
                 let end_column =
                     line.find("//").unwrap_or(0) + line[line.find("//").unwrap_or(0)..].len();
 
+                // Create annotation with both spans: begin marker's ID span and end marker's ID span
                 annotations.push(Annotation::from_parsed(
-                    region.id,
+                    vec![region.id, end_id_spanned],
                     region.node_type,
                     SourceLocation {
                         file_path: path.to_path_buf(),
@@ -169,7 +181,7 @@ fn extract_annotations_from_comments(
                 find_next_construct_span(program, line_num, source_text, path)?;
 
             annotations.push(Annotation::from_parsed(
-                id,
+                vec![id],
                 node_type,
                 SourceLocation {
                     file_path: path.to_path_buf(),

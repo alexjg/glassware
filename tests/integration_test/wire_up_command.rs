@@ -629,3 +629,89 @@ function doLogin() {}
         content
     );
 }
+
+#[test]
+fn test_wire_up_wip_rewrites_glassware_end_annotations() {
+    // WIP annotations should be rewired even if they are in glassware-end blocks
+    let result = TestProject::new()
+        .with_file(
+            "src/main.rs",
+            r#"
+            // glassware-begin[type="implementation", id="reqwip--wip"]
+            // fn do_something() {}
+            // glassware-end[id="reqwip--wip"]
+        "#,
+        )
+        .run_glassware_with_args(&["wire-up-annotations", "--format=json"])
+        .assert_success()
+        .wire_up_json()
+        .assert_success()
+        .assert_update_count(2)  // 2 updates: one for glassware-begin, one for glassware-end
+        .assert_annotations_wired(1)
+        .assert_has_update("reqwip--wip");
+
+    // Get the new value and verify it's a valid generated ID
+    let new_value = result.get_new_value("reqwip--wip").expect("should have new value");
+    assert!(
+        new_value.starts_with("reqwip--"),
+        "New value should start with 'reqwip--', got: {}",
+        new_value
+    );
+
+    // Verify the file was updated
+    let content = result.read_file("src/main.rs");
+    assert!(content.contains(&new_value), "File should contain new value");
+    assert!(!content.contains("--wip"), "File should not contain --wip");
+
+    // The last line of the file should still be the glassware-end line, but with updated ID
+    let lines: Vec<&str> = content.lines().collect();
+    let last_line = lines.last().expect("File should have lines");
+    assert!(
+        last_line.contains(&format!("glassware-end[id=\"{}\"]", new_value)),
+        "Last line should be updated glassware-end, got: {}",
+        last_line
+    );
+}
+
+#[test]
+fn test_wire_up_wip_rewrites_glassware_end_annotations_typescript() {
+    // WIP annotations should be rewired even if they are in glassware-end blocks (TypeScript)
+    let result = TestProject::new()
+        .with_file(
+            "src/main.ts",
+            r#"
+            // glassware-begin[type="implementation", id="reqwip--wip"]
+            function doSomething() {}
+            // glassware-end[id="reqwip--wip"]
+        "#,
+        )
+        .run_glassware_with_args(&["wire-up-annotations", "--format=json"])
+        .assert_success()
+        .wire_up_json()
+        .assert_success()
+        .assert_update_count(2)  // 2 updates: one for glassware-begin, one for glassware-end
+        .assert_annotations_wired(1)
+        .assert_has_update("reqwip--wip");
+
+    // Get the new value and verify it's a valid generated ID
+    let new_value = result.get_new_value("reqwip--wip").expect("should have new value");
+    assert!(
+        new_value.starts_with("reqwip--"),
+        "New value should start with 'reqwip--', got: {}",
+        new_value
+    );
+
+    // Verify the file was updated
+    let content = result.read_file("src/main.ts");
+    assert!(content.contains(&new_value), "File should contain new value");
+    assert!(!content.contains("--wip"), "File should not contain --wip");
+
+    // The last line of the file should still be the glassware-end line, but with updated ID
+    let lines: Vec<&str> = content.lines().collect();
+    let last_line = lines.last().expect("File should have lines");
+    assert!(
+        last_line.contains(&format!("glassware-end[id=\"{}\"]", new_value)),
+        "Last line should be updated glassware-end, got: {}",
+        last_line
+    );
+}

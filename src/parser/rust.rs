@@ -204,7 +204,7 @@ impl<'a> RustParser<'a> {
 
                 let location = span_to_location(item_span, self.path);
 
-                self.annotations.push(Annotation::from_parsed(id, node_type, location, attributes, self.config)?);
+                self.annotations.push(Annotation::from_parsed(vec![id], node_type, location, attributes, self.config)?);
             }
         }
 
@@ -408,7 +408,7 @@ impl<'a> RustParser<'a> {
             if let Some(captures) = BEGIN_PATTERN.captures(line) {
                 self.handle_begin_marker(&captures, line, line_num, line_byte_offset)?;
             } else if let Some(captures) = END_PATTERN.captures(line) {
-                self.handle_end_marker(&captures, line, line_num)?;
+                self.handle_end_marker(&captures, line, line_num, line_byte_offset)?;
             } else if let Some(captures) = SINGLE_PATTERN.captures(line) {
                 let (attrs_str, attrs_byte_offset) =
                     extract_attrs_with_offset(&captures, line_byte_offset);
@@ -416,7 +416,7 @@ impl<'a> RustParser<'a> {
                     parse_quoted_attributes(self.path, line_num, attrs_str, attrs_byte_offset)?;
                 let location = span_to_location(following_item_span, self.path);
                 self.annotations.push(Annotation::from_parsed(
-                    id, node_type, location, attributes, self.config,
+                    vec![id], node_type, location, attributes, self.config,
                 )?);
             }
         }
@@ -443,7 +443,7 @@ impl<'a> RustParser<'a> {
             if let Some(captures) = BEGIN_PATTERN.captures(line) {
                 self.handle_begin_marker(&captures, line, line_num, line_byte_offset)?;
             } else if let Some(captures) = END_PATTERN.captures(line) {
-                self.handle_end_marker(&captures, line, line_num)?;
+                self.handle_end_marker(&captures, line, line_num, line_byte_offset)?;
             } else if SINGLE_PATTERN.is_match(line) {
                 return Err(ParserError::AnnotationWithoutStatement {
                     file: self.path.display().to_string(),
@@ -498,16 +498,21 @@ impl<'a> RustParser<'a> {
         captures: &regex::Captures,
         line: &str,
         line_num: usize,
+        line_byte_offset: usize,
     ) -> Result<(), ParserError> {
-        let end_attrs = captures.get(1).unwrap().as_str();
-        let (end_id_str, end_id) = parse_end_id(self.path, line_num, end_attrs)?;
+        let end_attrs_match = captures.get(1).unwrap();
+        let end_attrs = end_attrs_match.as_str();
+        let attrs_byte_offset = line_byte_offset + end_attrs_match.start();
+        let (end_id_str, end_id_spanned) =
+            parse_end_id(self.path, line_num, end_attrs, attrs_byte_offset)?;
 
-        if let Some(region) = self.open_regions.remove(&end_id) {
+        if let Some(region) = self.open_regions.remove(&end_id_spanned.value) {
             let end_column =
                 line.find("//").unwrap_or(0) + line[line.find("//").unwrap_or(0)..].len();
 
+            // Create annotation with both spans: begin marker's ID span and end marker's ID span
             self.annotations.push(Annotation::from_parsed(
-                region.id,
+                vec![region.id, end_id_spanned],
                 region.node_type,
                 SourceLocation {
                     file_path: self.path.to_path_buf(),
@@ -739,16 +744,31 @@ fn span_to_location(span: Span, path: &Path) -> SourceLocation {
 
 /// Parse the ID from a glassware-end tag.
 /// Supports both `id="value"` and bare `value` formats.
-/// Returns (raw_id_str, IdAttribute) for error messages and lookup.
-fn parse_end_id(path: &Path, line_num: usize, attrs: &str) -> Result<(String, IdAttribute), ParserError> {
-    let attrs = attrs.trim();
+/// Returns (raw_id_str, SpannedValue<IdAttribute>) for error messages and lookup.
+///
+/// `base_offset` is the byte offset where `attrs` starts in the source file.
+fn parse_end_id(
+    path: &Path,
+    line_num: usize,
+    attrs: &str,
+    base_offset: usize,
+) -> Result<(String, SpannedValue<IdAttribute>), ParserError> {
+    let attrs_trimmed = attrs.trim();
+    let trim_offset = attrs.find(attrs_trimmed).unwrap_or(0);
 
     // Try parsing as id="value"
-    let id_str = if let Some(id_str) = attrs.strip_prefix("id=") {
-        id_str.trim().trim_matches('"')
+    let (id_str, id_value_offset) = if let Some(rest) = attrs_trimmed.strip_prefix("id=") {
+        let rest_trimmed = rest.trim();
+        let id_value = rest_trimmed.trim_matches('"');
+        // Calculate offset: base + trim + "id=" + whitespace + opening quote
+        let eq_pos = attrs_trimmed.find('=').unwrap_or(0);
+        let quote_pos = attrs_trimmed[eq_pos..].find('"').map(|p| eq_pos + p + 1).unwrap_or(eq_pos + 1);
+        (id_value, trim_offset + quote_pos)
     } else {
         // Try parsing as bare value (for backwards compatibility)
-        attrs.trim_matches('"')
+        let id_value = attrs_trimmed.trim_matches('"');
+        let quote_offset = if attrs_trimmed.starts_with('"') { 1 } else { 0 };
+        (id_value, trim_offset + quote_offset)
     };
 
     let id_attr = IdAttribute::parse(id_str).map_err(|e| ParserError::InvalidId {
@@ -757,7 +777,11 @@ fn parse_end_id(path: &Path, line_num: usize, attrs: &str) -> Result<(String, Id
         details: e.to_string(),
     })?;
 
-    Ok((id_str.to_string(), id_attr))
+    let abs_start = base_offset + id_value_offset;
+    let abs_end = abs_start + id_str.len();
+    let spanned = SpannedValue::new(id_attr, SourceSpan::new(abs_start, abs_end));
+
+    Ok((id_str.to_string(), spanned))
 }
 
 /// Parse quoted attributes from a glassware annotation.

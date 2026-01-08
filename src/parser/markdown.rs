@@ -145,7 +145,7 @@ fn try_extract_section_annotation(
     };
 
     Ok(Some(Annotation::from_parsed(
-        id,
+        vec![id],
         node_type,
         SourceLocation {
             file_path: path.to_path_buf(),
@@ -568,7 +568,7 @@ fn find_glassware_tag_in_children(
                 let (node_type, id, attributes) = parse_glassware_tag(path, tag_line, tag, tag_byte_offset)?;
 
                 return Ok(Some(Annotation::from_parsed(
-                    id,
+                    vec![id],
                     node_type,
                     SourceLocation {
                         file_path: path.to_path_buf(),
@@ -613,7 +613,7 @@ fn find_glassware_tag_in_children(
                     };
 
                 return Ok(Some(Annotation::from_parsed(
-                    id,
+                    vec![id],
                     node_type,
                     SourceLocation {
                         file_path: path.to_path_buf(),
